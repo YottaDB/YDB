@@ -111,6 +111,15 @@
 	FREE_COMMAND_STR_IF_NEEDED;								\
 	if (FD_INVALID != backup_fd)								\
 		CLOSEFILE_RESET(backup_fd, rc);	/* resets "backup_fd" to FD_INVALID */		\
+	/* Close the database file and the temporary file of the copy (if still open) before	\
+	 * the "rm" below. On NFS, removing a file that is still open leaves a ".nfsXXXX" file	\
+	 * in place of the removed file, so the "rm" of the temporary directory would fail with	\
+	 * "Directory not empty".								\
+	 */											\
+	if (FD_INVALID != infd)									\
+		CLOSEFILE_RESET(infd, rc);	/* resets "infd" to FD_INVALID */		\
+	if (FD_INVALID != outfd)								\
+		CLOSEFILE_RESET(outfd, rc);	/* resets "outfd" to FD_INVALID */		\
 	memset(tmpcmd, '\0', SIZEOF(tmpcmd));							\
 	/* An error happened. We are not sure if the temp dir is empty. Can't use rmdir() */	\
 	MEMCPY_LIT(tmpcmd, UNALIAS);								\
@@ -196,7 +205,7 @@ boolean_t	mubfilcpy (backup_reg_list *list, boolean_t showprogress, int attemptc
 	int			ftruncate_res;
 	trans_num		ONE = 0x1;
 	boolean_t		cloned, in_kernel, use_cp_or_pax = TRUE;
-	int 			digicnt = 0, eta = MIN_ETA, infd, outfd, speedcnt = 0, transpadcnt = 0;
+	int 			digicnt = 0, eta = MIN_ETA, infd = FD_INVALID, outfd = FD_INVALID, speedcnt = 0, transpadcnt = 0;
 	int 			csdigicnt = 0, cspadcnt = 0, speedigits = 0;
 	double			progper = 0, progfact = SHOWPERCENT;
 	size_t	 		tmpsize, transfersize, remaining;
@@ -565,8 +574,8 @@ boolean_t	mubfilcpy (backup_reg_list *list, boolean_t showprogress, int attemptc
 			if (TRUE == mu_ctrlc_occurred)
 				CLEANUP_AND_RETURN_FALSE(CANNOT_RETRY);
 		}
-		close(infd);
-		close(outfd);
+		CLOSEFILE_RESET(infd, status);	/* resets "infd" so CLEANUP_AND_RETURN_FALSE does not close the fd again */
+		CLOSEFILE_RESET(outfd, status);	/* resets "outfd" so CLEANUP_AND_RETURN_FALSE does not close the fd again */
 		if ((0 != remaining) || (ret == -1))
 			CLEANUP_AND_RETURN_FALSE(CAN_RETRY); /* Copy failed so no need to retry */
 	}
