@@ -41,6 +41,7 @@ GBLREF dollar_ecode_type	dollar_ecode;			/* structure containing $ECODE related 
 GBLREF volatile boolean_t	dollar_zininterrupt;
 GBLREF volatile int4		outofband;
 GBLREF boolean_t		tref_transform;
+GBLREF intrpt_state_t		intrpt_ok_state;
 
 error_def(ERR_ERRWZINTR);
 
@@ -52,6 +53,7 @@ void jobinterrupt_process_cleanup(void)
 	stack_frame	*fp;
 	unsigned char	msgbuf[OUT_BUFF_SIZE], *mbptr;
 	unsigned char	*zstptr;
+	intrpt_state_t	prev_intrpt_state;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
@@ -97,7 +99,15 @@ void jobinterrupt_process_cleanup(void)
 	util_out_print((caddr_t)msgbuf, OPER);
 	if (NULL == dollar_ecode.error_last_b_line)
 		dec_err(VARLSTCNT(1) ERR_ERRWZINTR);	/* Was a direct mode frame - this message needs to go out to the console */
+	/* "dollar_zininterrupt" is FALSE by now, so a SIGUSR1 is no longer ignored. A SIGUSR1 that arrives between the reset of
+	 * the transfer table and the reset of the event state below would set "outofband" and the transfer table for a new
+	 * jobinterrupt and then have the event state of that jobinterrupt overwritten with "not_in_play". The next SIGUSR1
+	 * would then queue the event and set "outofband" to "no_event" while the transfer table still has the interrupt
+	 * entries (see "xfer_set_handlers"). So do both resets with event interrupts deferred.
+	 */
+	DEFER_INTERRUPTS(INTRPT_IN_EVENT_HANDLING, prev_intrpt_state);
 	(void)xfer_reset_if_setter(jobinterrupt);
 	TAREF1(save_xfer_root, jobinterrupt).event_state = not_in_play;
+	ENABLE_EVENT_INTERRUPTS(prev_intrpt_state);
 	TRY_EVENT_POP;			/* leaving interrupt and not in error handling, so check for pending timed events */
 }
