@@ -16,27 +16,31 @@
 #include <jansson.h>
 
 /*
- * YED_NUL is a convenience for the ASCII NUL byte, which is used to end C
- * strings and to encode JSON strings that would otherwise be coerced in to
- * canonical numbers.
+ * YED_NUL is a convenience for the ASCII NUL byte, which is used to end C strings and to encode JSON strings that would
+ * otherwise be coerced into canonical numbers.
  *
- * The YED_JSON_FALSE, YED_JSON_TRUE, and YED_JSON_NULL constants represent the
- * JSON value types: false, true, and null. They are prefaced by a \0 byte
- * (which is not allowed in JSON that Jansson decodes by default) to
- * disambiguate them from their string counterparts when stored in M arrays.
+ * The YED_JSON_FALSE, YED_JSON_TRUE, and YED_JSON_NULL constants represent the JSON value types: false, true, and null.
+ * They have a NUL prefix (a byte that isn't allowed in JSON that Jansson decodes by default) to disambiguate them from
+ * their string counterparts when stored in M arrays.
  *
- * Jansson uses a default precision of 17 for reals, while YottaDB uses a
- * precision of 18, however, YED_PRECISION is set to 15, so that common reals
- * that are hard for IEEE 754 to store precisely, like 0.1, 0.2, or 9.2 will
- * not be extended to use their precise values, which happens at 17 digits of
- * precision, but not at 15. It's a compromise, but seems to provide the best
- * behaviors for encoding and decoding, in the widest number of cases.
+ * A JSON number that M numbers can't hold is also stored after a NUL prefix: an integer with more than YED_M_DIGITS
+ * significant digits as its digits, e.g. $char(0)_"1234567890123456789", a negative zero as YED_JSON_NEGATIVE_ZERO, and
+ * a real outside the range of M numbers (at least 1E-43 and less than 1E47) in its shortest "%G" form, e.g.
+ * $char(0)_"1.5E+50". YED_M_EXP_MIN and YED_M_EXP_MAX are the lowest and highest exponents of that range in "%G" form.
+ * None of these is a canonical number, so they can't be confused with a JSON string that is a canonical number after a
+ * NUL prefix.
  *
- * YED_INTEGER_MAX_LEN and YED_REAL_MAX_LEN are used to create the buffers that
- * hold the string equivalent of the long long or double numbers in
- * ydb_decode_int() and ydb_decode_real() respectively. They have extra space
- * to accommodate things like `.`, `-`, `e+???`, or `e-???` after conversion to
- * a string.
+ * A JSON real is an IEEE 754 double. YED_PRECISION (15) is the most significant digits a decimal number can have and
+ * always convert to a double and back unchanged. YED_MAX_PRECISION (17) is the fewest that always tell one double from
+ * all others. yed_shortest_real() writes a double with the fewest significant digits that convert back to it, at most
+ * YED_MAX_PRECISION, so that 0.1 is written as 0.1, not as 0.10000000000000001, while 42.689803664099244 keeps all of
+ * its digits. M numbers hold YED_M_DIGITS (18) significant digits, so the digits of every double fit.
+ * Numbers are read and written in the C locale, since M and JSON always use a decimal point, whatever LC_NUMERIC a
+ * program using the SimpleAPI has set.
+ *
+ * The buffers that hold the string form of a long long or a double are MAX_NUM_SIZE, the space n2s() reserves for the
+ * string form of an M number, since they may be converted in place to a canonical M number. That is more than either
+ * needs with its NUL prefix: 21 characters for a long long and 25 for a double.
  *
  * See note at yed_decode_bool() in ydb_decode_s.c for more details.
  */
@@ -44,9 +48,12 @@
 #define YED_JSON_FALSE		"\0false"
 #define YED_JSON_TRUE		"\0true"
 #define YED_JSON_NULL		"\0null"
+#define YED_JSON_NEGATIVE_ZERO	"\0-0.0"
 #define YED_PRECISION		15
-#define YED_INTEGER_MAX_LEN	(YED_PRECISION + 5)
-#define YED_REAL_MAX_LEN	(YED_PRECISION + 9)
+#define YED_MAX_PRECISION	17
+#define YED_M_DIGITS		18
+#define YED_M_EXP_MIN		-43
+#define YED_M_EXP_MAX		46
 
 /* ydb_decode_s.c internal forward declarations */
 int	yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object);
@@ -55,6 +62,8 @@ int	yed_decode_string(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *
 int	yed_decode_integer(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object);
 int	yed_decode_real(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object);
 int	yed_decode_bool(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, int bool_type);
+int	yed_shortest_real(double value, char *buffer, int size, boolean_t upper);
+double	yed_strtod(const char *str);
 
 /* ydb_encode_s.c internal forward declarations */
 int	yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
@@ -63,8 +72,8 @@ int	yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffe
 		json_t *obj, int *ret_subs_used, ydb_buffer_t *ret_subsarray);
 int	yed_array_test(const ydb_buffer_t *varname, int order_subs_used, ydb_buffer_t *order_subsarray);
 
+boolean_t	yed_is_canonical(ydb_buffer_t buff);
 boolean_t	yed_is_integer(ydb_buffer_t buff, long long *value);
-boolean_t	yed_is_real(ydb_buffer_t buff, double *value);
 boolean_t	yed_is_true(ydb_buffer_t buff);
 boolean_t	yed_is_false(ydb_buffer_t buff);
 boolean_t	yed_is_null(ydb_buffer_t buff);

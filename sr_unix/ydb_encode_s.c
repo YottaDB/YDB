@@ -12,6 +12,9 @@
 
 #include "mdef.h"
 
+#include <math.h>
+
+#include "gtm_ctype.h"
 #include "libyottadb_int.h"
 #include "ydb_encode_decode.h"
 #include "op_zyencode_zydecode.h"		/* for zyencode_glvn_ptr */
@@ -28,8 +31,14 @@ STATICDEF	ydb_var_types	encode_type;
 STATICDEF	char		*errmsg = NULL;
 STATICDEF	int		key_size;
 
-STATICDEF inline	int		is_integer(ydb_buffer_t *buff, long long *value);
-STATICDEF inline	boolean_t	is_real(ydb_buffer_t *buff, double *value);
+STATICDEF	boolean_t	yed_full_precision;	/* Write reals with YED_MAX_PRECISION; see ydb_encode_s() */
+
+STATICFNDCL	json_type	yed_value_type(ydb_buffer_t *buff, long long *value_ll, double *value_d);
+STATICFNDCL	boolean_t	yed_integer_value(ydb_buffer_t buff, long long *value);
+STATICFNDCL	int		yed_significant_digits(ydb_buffer_t buff);
+STATICFNDCL	boolean_t	yed_is_prefixed_integer(ydb_buffer_t buff, long long *value);
+STATICFNDCL	boolean_t	yed_is_prefixed_real(ydb_buffer_t buff, double *value);
+STATICFNDCL	void		yed_shorten_reals(char *json);
 
 /*
  * Routine to encode a local or global in to a formatted string
@@ -86,6 +95,7 @@ int	ydb_encode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 	if (outofband)
 		outofband_action(FALSE);
 	yed_lydb_rtn = TRUE;
+	yed_full_precision = FALSE;
 	/* Do some validation */
 	VALIDATE_VARNAME(varname, subs_used, FALSE, LYDB_RTN_ENCODE, -1, encode_type, encode_svn_index);
 	if (NULL == ret_value)
@@ -173,11 +183,21 @@ int	ydb_encode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 		}
 		return status;
 	}
-	/* Jansson will return a buffer, which we will later have to free */
-	ret_value->address = yed_encode_json(jansson_object, JSON_REAL_PRECISION(YED_PRECISION));
+	/* Jansson will return a buffer, which we will later have to free. Jansson writes every real in it with the same
+	 * precision. While the tree was built above, yed_value_type() and yed_is_prefixed_real() set yed_full_precision
+	 * if any real needs more than YED_PRECISION significant digits or is subnormal, as a subnormal double can have
+	 * fewer. If yed_full_precision is FALSE, write every real with YED_PRECISION. If it is TRUE, write every real
+	 * with YED_MAX_PRECISION, which is exact for any double, and have yed_shorten_reals() rewrite each one with the
+	 * fewest digits it needs. From Jansson 2.14.1, a precision of 0, the default, writes each real with the fewest
+	 * digits it needs, but earlier versions write 17 digits by default.
+	 */
+	ret_value->address = yed_encode_json(jansson_object,
+				JSON_REAL_PRECISION(yed_full_precision ? YED_MAX_PRECISION : YED_PRECISION));
 	if (NULL == ret_value->address)
 		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_JANSSONINVALIDJSON, 4,
 			LEN_AND_LIT("Empty JSON returned"), LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_ENCODE)));
+	if (yed_full_precision)
+		yed_shorten_reals(ret_value->address);
 	ret_value->length = strlen(ret_value->address);
 	yed_object_decref(jansson_object);
 	yed_lydb_rtn = FALSE;
@@ -193,7 +213,8 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 	const char	*root;
 	long long	value_ll;
 	double		value_d;
-	int		cur_subs_used, next_subs_used, i, status = YDB_OK, is_int;
+	int		cur_subs_used, next_subs_used, i, status = YDB_OK;
+	json_type	type;
 	json_t		*cur, *val;
 	char		*curpool = NULL, *nextpool = NULL, *valuepool = NULL, *buf_addr;
 	DCL_THREADGBL_ACCESS;
@@ -223,7 +244,7 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 		cur_value.len_alloc = eglvnp->gblp[1]->s_gv_cur_region->max_rec_size;
 	else
 		cur_value.len_alloc = YDB_MAX_STR;
-	cur_value.len_alloc++;	/* Add 1 for the NUL needed later when passed to the Jansson library */
+	cur_value.len_alloc++;	/* Add 1 for the NUL that yed_value_type() writes after a number to convert it */
 	valuepool = system_malloc(cur_value.len_alloc);
 	cur_value.buf_addr = valuepool;
 	if (data_value % 2)	/* Handle root of tree's value if it has one */
@@ -243,10 +264,9 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 			val = yed_new_true();
 		else if (yed_is_null(cur_value))
 			val = yed_new_null();
-		/* is_integer() returns -1 for a string that matches a canonical number, thus falling through to yed_new_string() */
-		else if (TRUE == (is_int = is_integer(&cur_value, &value_ll)))	/* Note assignment */
+		else if (JSON_INTEGER == (type = yed_value_type(&cur_value, &value_ll, &value_d)))	/* Note assignment */
 			val = yed_new_integer(value_ll);
-		else if ((FALSE == is_int) && is_real(&cur_value, &value_d))
+		else if (JSON_REAL == type)
 			val = yed_new_real(value_d);
 		else
 			val = yed_new_string(cur_value.buf_addr, cur_value.len_used);
@@ -393,12 +413,10 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 				val = yed_new_true();
 			else if (yed_is_null(cur_value))
 				val = yed_new_null();
-			/* is_integer() returns -1 for a string that matches a canonical number,
-			 * thus falling through to yed_new_string()
-			 */
-			else if (TRUE == (is_int = is_integer(&cur_value, &value_ll)))	/* Note assignment */
+			/* Note assignment */
+			else if (JSON_INTEGER == (type = yed_value_type(&cur_value, &value_ll, &value_d)))
 				val = yed_new_integer(value_ll);
-			else if ((FALSE == is_int) && is_real(&cur_value, &value_d))
+			else if (JSON_REAL == type)
 				val = yed_new_real(value_d);
 			else
 				val = yed_new_string(cur_value.buf_addr, cur_value.len_used);
@@ -471,7 +489,8 @@ int yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffe
 	long long	value_ll;
 	double		value_d;
 	unsigned int	data_value;
-	int		return_code, cur_subs_used, next_subs_used, i, status = YDB_OK, is_int;
+	int		return_code, cur_subs_used, next_subs_used, i, status = YDB_OK;
+	json_type	type;
 	json_t		*cur, *val;
 	char		*curpool = NULL, *nextpool = NULL, *valuepool = NULL, *buf_addr;
 	DCL_THREADGBL_ACCESS;
@@ -499,7 +518,7 @@ int yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffe
 		cur_value.len_alloc = eglvnp->gblp[1]->s_gv_cur_region->max_rec_size;
 	else
 		cur_value.len_alloc = YDB_MAX_STR;
-	cur_value.len_alloc++;	/* Add 1 for the NUL needed later when passed to the Jansson library */
+	cur_value.len_alloc++;	/* Add 1 for the NUL that yed_value_type() writes after a number to convert it */
 	valuepool = system_malloc(cur_value.len_alloc);
 	cur_value.buf_addr = valuepool;
 	assert((0 <= cur_subs_used) && (YDB_MAX_SUBS >= cur_subs_used));
@@ -581,12 +600,10 @@ int yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffe
 				val = yed_new_true();
 			else if (yed_is_null(cur_value))
 				val = yed_new_null();
-			/* is_integer() returns -1 for a string that matches a canonical number,
-			 * thus falling through to yed_new_string()
-			 */
-			else if (TRUE == (is_int = is_integer(&cur_value, &value_ll)))	/* Note assignment */
+			/* Note assignment */
+			else if (JSON_INTEGER == (type = yed_value_type(&cur_value, &value_ll, &value_d)))
 				val = yed_new_integer(value_ll);
-			else if ((FALSE == is_int) && is_real(&cur_value, &value_d))
+			else if (JSON_REAL == type)
 				val = yed_new_real(value_d);
 			else
 				val = yed_new_string(cur_value.buf_addr, cur_value.len_used);
@@ -695,134 +712,251 @@ inline int yed_array_test(const ydb_buffer_t *varname, int order_subs_used, ydb_
 }
 
 /*
- *  Return type is one of:
- *	 1 TRUE  - Data is an integer
- *	 0 FALSE - Data is not an integer
- *	-1       - Data looks like an canonical integer but is actually a string
+ * Tests if buff is a canonical M number, with val_iscan(), the test M uses to decide whether a subscript is stored as a
+ * number or a string, which also limits a canonical number to 18 significant digits and to the range of M numbers. Of
+ * the values without a NUL prefix, only a canonical number is written as a JSON number, and only a JSON string that is
+ * a canonical number needs a NUL prefix, since M doesn't tell the string "12" from the number 12.
  */
-static inline int is_integer(ydb_buffer_t *buff, long long *value)
+inline boolean_t yed_is_canonical(ydb_buffer_t buff)
 {
-	boolean_t	flag = FALSE;
-	int		is_int;
+	mval	value;
 
-	if (YED_NUL == buff->buf_addr[0])	/* It is a JSON string, not an integer */
-	{
-		buff->buf_addr = &buff->buf_addr[1];
-		buff->len_used--;
-		flag = TRUE;
-	}
-	is_int = yed_is_integer(*buff, value);
-	if (flag)
-	{
-		if (is_int)
-			is_int = -1;
-		else
-		{
-			buff->buf_addr = &buff->buf_addr[-1];
-			buff->len_used++;
-		}
-	}
-	return is_int;
-}
-
-static inline boolean_t is_real(ydb_buffer_t *buff, double *value)
-{
-	boolean_t	real = FALSE, flag = FALSE;
-
-	if (YED_NUL == buff->buf_addr[0])	/* It is a JSON string, not an integer */
-	{
-		buff->buf_addr = &buff->buf_addr[1];
-		buff->len_used--;
-		flag = TRUE;
-	}
-	real = yed_is_real(*buff, value);
-	if (flag)
-	{
-		if (real)
-			real = FALSE;
-		else
-		{
-			buff->buf_addr = &buff->buf_addr[-1];
-			buff->len_used++;
-		}
-	}
-	return real;
-}
-
-inline boolean_t yed_is_integer(ydb_buffer_t buff, long long *value)
-{
-        char    *str, *endptr, ptr;
-
-        if (0 == buff.len_used)
-		return FALSE;
-	if (NULL != memchr(buff.buf_addr, '.', (buff.len_used < (YED_PRECISION + 3)) ? buff.len_used : YED_PRECISION + 3))
-		return FALSE;
-	if (('-' != buff.buf_addr[0]) && ((YED_PRECISION + 1) < buff.len_used))
-                return FALSE;
-	if (('-' == buff.buf_addr[0]) && ((YED_PRECISION + 2) < buff.len_used))
-                return FALSE;
-        if ((1 == buff.len_used) && ('-' == buff.buf_addr[0]))
-                return FALSE;
-        if ((1 < buff.len_used) && ('0' == buff.buf_addr[0]))
-                return FALSE;
-        if ((2 < buff.len_used) && ('-' == buff.buf_addr[0]) && ('0' == buff.buf_addr[1]))
-                return FALSE;
-        if (('-' != buff.buf_addr[0]) && !isdigit(buff.buf_addr[0]))
-                return FALSE;
-        for (int i = 1; i < buff.len_used; i++)
-        {
-                if (!isdigit(buff.buf_addr[i]))
-                        return FALSE;
-        }
-        buff.buf_addr[buff.len_used] = YED_NUL;
-        endptr = &ptr;
-        *value = strtoll(buff.buf_addr, &endptr, 10);
-        return (0 == strcmp(endptr, "\0"));
-}
-
-inline boolean_t yed_is_real(ydb_buffer_t buff, double *value)
-{
-	char		*str, *endptr, ptr;
-	boolean_t	dpnt = FALSE;
-
-        if (0 == buff.len_used)
-		return FALSE;
-	if (('-' != buff.buf_addr[0]) && ((YED_PRECISION + 2) < buff.len_used))
-		return FALSE;
-	if (('-' == buff.buf_addr[0]) && ((YED_PRECISION + 3) < buff.len_used))
-		return FALSE;
-	if ((2 == buff.len_used) && ('-' == buff.buf_addr[0]))
-		return FALSE;
-	if ((1 < buff.len_used) && ('0' == buff.buf_addr[0]))
-		return FALSE;
-	if ((2 < buff.len_used) && ('-' == buff.buf_addr[0]) && ('0' == buff.buf_addr[1]))
-		return FALSE;
-	for (int i = 0; i < (buff.len_used - 1); i++)
-	{
-		if ((0 == i) && ('-' == buff.buf_addr[i]))	/* A - can only be the first character */
-			continue;
-		if ('.' == buff.buf_addr[i])
-		{
-			if (dpnt)
-				return FALSE;
-			dpnt = TRUE;
-		}
-		else if (!isdigit(buff.buf_addr[i]))
-			return FALSE;
-	}
-	if (dpnt && ('0' == buff.buf_addr[buff.len_used - 1]))	/* Decimal point and a 0 cannot be the last character */
-		return FALSE;
-	if (!isdigit(buff.buf_addr[buff.len_used - 1]))	/* Decimal point cannot be last character */
-		return FALSE;
-	buff.buf_addr[buff.len_used] = YED_NUL;
-	endptr = &ptr;
-	*value = strtod(buff.buf_addr, &endptr);
-	return (0 == strcmp(endptr, "\0"));
+	value.mvtype = MV_STR;
+	value.str.addr = buff.buf_addr;
+	value.str.len = buff.len_used;
+	return val_iscan(&value);
 }
 
 /*
- * The JSON false type is prefaced by a NUL byte to disambiguate it from the string "false"
- * when stored in M arrays. See note at yed_decode_bool() in ydb_decode_s.c.
+ * Tests if buff is a canonical M integer that fits in a long long, and sets value.
+ */
+inline boolean_t yed_is_integer(ydb_buffer_t buff, long long *value)
+{
+	return (yed_is_canonical(buff) && yed_integer_value(buff, value));
+}
+
+/*
+ * Returns the JSON type that ydb_encode_s() writes the M value in buff as:
+ *	JSON_INTEGER - a canonical integer that fits in a long long, which Jansson stores exactly, or a JSON integer
+ *		       that yed_decode_integer() stored after a NUL prefix as M numbers can't hold it; sets value_ll
+ *	JSON_REAL    - any other canonical number or a JSON real that yed_decode_real() stored after a NUL prefix as M
+ *		       numbers can't hold it; sets value_d
+ *	JSON_STRING  - anything else. A canonical number after a NUL prefix is a JSON string, which yed_decode_string()
+ *		       stored with the prefix so it isn't written back as a number; the prefix is removed from buff.
+ * A real that needs more than YED_PRECISION significant digits or is subnormal sets yed_full_precision for
+ * ydb_encode_s(). buff must have room for a NUL after its value, which is written there to convert a number.
+ */
+STATICFNDEF json_type yed_value_type(ydb_buffer_t *buff, long long *value_ll, double *value_d)
+{
+	ydb_buffer_t	number;
+	boolean_t	prefix;
+
+	number = *buff;
+	prefix = ((0 < number.len_used) && (YED_NUL == number.buf_addr[0]));
+	if (prefix)
+	{
+		number.buf_addr++;
+		number.len_used--;
+	}
+	if (!yed_is_canonical(number))
+	{
+		if (prefix && yed_is_prefixed_integer(number, value_ll))
+			return JSON_INTEGER;
+		if (prefix && yed_is_prefixed_real(number, value_d))
+			return JSON_REAL;
+		return JSON_STRING;
+	}
+	if (prefix)
+	{
+		*buff = number;
+		return JSON_STRING;
+	}
+	if (yed_integer_value(number, value_ll))
+		return JSON_INTEGER;
+	number.buf_addr[number.len_used] = YED_NUL;
+	*value_d = yed_strtod(number.buf_addr);
+	if (YED_PRECISION < yed_significant_digits(number))
+		yed_full_precision = TRUE;
+	return JSON_REAL;
+}
+
+/*
+ * Tests if buff, a number without a decimal exponent, is an integer that fits in a long long, and sets value. buff must
+ * have room for a NUL after its value, which strtoll() needs.
+ */
+STATICFNDEF boolean_t yed_integer_value(ydb_buffer_t buff, long long *value)
+{
+	if (NULL != memchr(buff.buf_addr, '.', buff.len_used))
+		return FALSE;
+	buff.buf_addr[buff.len_used] = YED_NUL;
+	errno = 0;
+	*value = strtoll(buff.buf_addr, NULL, 10);
+	return (ERANGE != errno);
+}
+
+/*
+ * Returns the number of significant digits in the canonical M number in buff: the digits after any sign and leading
+ * zeros and before any trailing zeros, which only an integer has.
+ */
+STATICFNDEF int yed_significant_digits(ydb_buffer_t buff)
+{
+	char	*start, *end;
+	int	digits = 0;
+
+	start = buff.buf_addr;
+	end = start + buff.len_used;
+	if ((start < end) && ('-' == *start))
+		start++;
+	while ((start < end) && (('0' == *start) || ('.' == *start)))
+		start++;
+	while ((start < end) && ('0' == end[-1]))
+		end--;
+	for ( ; start < end; start++)
+	{
+		if ('.' != *start)
+			digits++;
+	}
+	return digits;
+}
+
+/*
+ * Tests if buff, the part of an M value after a NUL prefix, is a JSON integer that yed_decode_integer() stored there
+ * because M numbers can't hold it: an optional minus sign, then digits without a leading zero, that fit in a long long.
+ * Sets value.
+ */
+STATICFNDEF boolean_t yed_is_prefixed_integer(ydb_buffer_t buff, long long *value)
+{
+	int	i = 0;
+
+	if ((i < buff.len_used) && ('-' == buff.buf_addr[i]))
+		i++;
+	if ((i >= buff.len_used) || ('0' == buff.buf_addr[i]))
+		return FALSE;
+	for ( ; i < buff.len_used; i++)
+	{
+		if (!ISDIGIT_ASCII(buff.buf_addr[i]))
+			return FALSE;
+	}
+	return yed_integer_value(buff, value);
+}
+
+/*
+ * Tests if buff, the part of an M value after a NUL prefix, is a JSON real that yed_decode_real() stored there because
+ * M numbers can't hold it, and sets value: "-0.0" for a negative zero or exactly what yed_shortest_real() writes in
+ * "%G" form for a double with an exponent below YED_M_EXP_MIN or above YED_M_EXP_MAX. Any other form of a number, such
+ * as $char(0)_"1.50E+50", $char(0)_"1E+050", or $char(0)_"5E+10", isn't one yed_decode_real() stores, so it is written
+ * as the string it is. A real that needs more than YED_PRECISION significant digits or is subnormal sets
+ * yed_full_precision for ydb_encode_s(). buff must have room for a NUL after its value, which strtod() needs.
+ */
+STATICFNDEF boolean_t yed_is_prefixed_real(ydb_buffer_t buff, double *value)
+{
+	char	number[MAX_NUM_SIZE], *exponent;
+	int	len, power, digits;
+
+	if (((STR_LIT_LEN(YED_JSON_NEGATIVE_ZERO) - 1) == buff.len_used) &&
+		(0 == memcmp(buff.buf_addr, &YED_JSON_NEGATIVE_ZERO[1], buff.len_used)))
+	{
+		*value = -0.0;
+		return TRUE;
+	}
+	/* yed_decode_real() writes each of these numbers with an exponent, in fewer than MAX_NUM_SIZE characters */
+	if ((SIZEOF(number) <= buff.len_used) || (NULL == (exponent = memchr(buff.buf_addr, 'E', buff.len_used))))
+		return FALSE;	/* Note assignment */
+	buff.buf_addr[buff.len_used] = YED_NUL;
+	*value = yed_strtod(buff.buf_addr);
+	len = yed_shortest_real(*value, number, SIZEOF(number), TRUE);
+	if ((len != buff.len_used) || (0 != memcmp(number, buff.buf_addr, len)))
+		return FALSE;
+	/* The exponent is the one yed_shortest_real() wrote, so it has at most 3 digits */
+	power = ATOI(exponent + 1);
+	if ((YED_M_EXP_MIN <= power) && (YED_M_EXP_MAX >= power))
+		return FALSE;
+	/* Count the digits before the exponent, where a decimal point follows the first digit if there are more */
+	digits = (int)(exponent - buff.buf_addr) - (('-' == buff.buf_addr[0]) ? 1 : 0);
+	if (1 < digits)
+		digits--;
+	/* A subnormal double can have fewer digits than YED_PRECISION, so 5e-324 would be 4.94065645841247e-324 */
+	if ((YED_PRECISION < digits) || (FP_SUBNORMAL == fpclassify(*value)))
+		yed_full_precision = TRUE;
+	return TRUE;
+}
+
+/*
+ * Rewrites, in place, each real in json, which Jansson wrote with YED_MAX_PRECISION significant digits, with the fewest
+ * digits that convert back to the same double, unless that form is longer: 12345678901234560.0 is shorter than
+ * 1.234567890123456e16. A real is a number outside a string that has a decimal point or an exponent, as Jansson writes
+ * every real with one, even one with an integer value, such as 5000.0, and never writes an integer with one. The new
+ * form is written the way Jansson writes a real: "%g", with ".0" added if it has neither, and no "+" or leading zeros
+ * in the exponent.
+ */
+STATICFNDEF void yed_shorten_reals(char *json)
+{
+	char		*in, *out, *end, *src, *dst, number[MAX_NUM_SIZE];
+	boolean_t	in_string = FALSE, real;
+	int		len;
+
+	for (in = out = json; YED_NUL != *in; )
+	{
+		if (in_string)
+		{
+			/* Copy an escaped character with its backslash, so an escaped quote doesn't end the string */
+			if ('\\' == *in)
+				*out++ = *in++;
+			else if ('"' == *in)
+				in_string = FALSE;
+			*out++ = *in++;
+			continue;
+		}
+		if ('"' == *in)
+			in_string = TRUE;
+		if (('-' != *in) && !ISDIGIT_ASCII(*in))
+		{
+			*out++ = *in++;
+			continue;
+		}
+		for (real = FALSE, end = in; ('-' == *end) || ('+' == *end) || ('.' == *end) || ('e' == *end) ||
+			ISDIGIT_ASCII(*end); end++)
+			real = (real || ('.' == *end) || ('e' == *end));
+		if (real)
+		{
+			/* Leave room in number for a ".0" */
+			len = yed_shortest_real(yed_strtod(in), number, SIZEOF(number) - 2, FALSE);
+			/* Write it the way Jansson does. "%g" writes an exponent with a sign and at least 2 digits, and
+			 * it is never 0, so remove a "+" and any leading zeros.
+			 */
+			if ((NULL == memchr(number, '.', len)) && (NULL == memchr(number, 'e', len)))
+			{
+				number[len++] = '.';
+				number[len++] = '0';
+			}
+			else if (NULL != (dst = memchr(number, 'e', len)))	/* Note assignment */
+			{
+				src = ++dst;
+				if ('-' == *src)
+					dst = ++src;
+				else
+					src++;
+				while ('0' == *src)
+					src++;
+				memmove(dst, src, len - (src - number));
+				len -= (int)(src - dst);
+			}
+			if (len < (end - in))
+			{
+				memcpy(out, number, len);
+				out += len;
+				in = end;
+			}
+		}
+		while (in < end)
+			*out++ = *in++;
+	}
+	*out = YED_NUL;
+}
+
+/*
+ * The JSON false type has a NUL prefix to disambiguate it from the string "false" when stored in M arrays. See note at
+ * yed_decode_bool() in ydb_decode_s.c.
  */
 inline boolean_t yed_is_false(ydb_buffer_t buff)
 {
@@ -834,8 +968,8 @@ inline boolean_t yed_is_false(ydb_buffer_t buff)
 }
 
 /*
- * The JSON true type is prefaced by a NUL byte to disambiguate it from the string "true"
- * when stored in M arrays. See note at yed_decode_bool() in ydb_decode_s.c.
+ * The JSON true type has a NUL prefix to disambiguate it from the string "true" when stored in M arrays. See note at
+ * yed_decode_bool() in ydb_decode_s.c.
  */
 inline boolean_t yed_is_true(ydb_buffer_t buff)
 {
@@ -847,8 +981,8 @@ inline boolean_t yed_is_true(ydb_buffer_t buff)
 }
 
 /*
- * The JSON null type is prefaced by a NUL byte to disambiguate it from the string "null"
- * when stored in M arrays. See note at yed_decode_bool() in ydb_decode_s.c.
+ * The JSON null type has a NUL prefix to disambiguate it from the string "null" when stored in M arrays. See note at
+ * yed_decode_bool() in ydb_decode_s.c.
  */
 inline boolean_t yed_is_null(ydb_buffer_t buff)
 {
