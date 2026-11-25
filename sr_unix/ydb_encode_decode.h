@@ -23,6 +23,11 @@
  * They have a NUL prefix (a byte that isn't allowed in JSON that Jansson decodes by default) to disambiguate them from
  * their string counterparts when stored in M arrays.
  *
+ * The YED_JSON_OBJECT and YED_JSON_ARRAY constants are stored as the value of an M node for a JSON object or array that
+ * the M array can't otherwise show: an empty one, which has no nodes under it, or an object whose keys are exactly 0
+ * through n - 1, which yed_array_test() would take for an array. They also have a NUL prefix, so they can't be confused
+ * with the strings "{}" and "[]".
+ *
  * A JSON number that M numbers can't hold is also stored after a NUL prefix: an integer with more than YED_M_DIGITS
  * significant digits as its digits, e.g. $char(0)_"1234567890123456789", a negative zero as YED_JSON_NEGATIVE_ZERO, and
  * a real outside the range of M numbers (at least 1E-43 and less than 1E47) in its shortest "%G" form, e.g.
@@ -42,9 +47,11 @@
  * string form of an M number, since they may be converted in place to a canonical M number. That is more than either
  * needs with its NUL prefix: 21 characters for a long long and 25 for a double.
  *
- * See note at yed_decode_bool() in ydb_decode_s.c for more details.
+ * See note at yed_decode_constant() in ydb_decode_s.c for more details.
  */
 #define YED_NUL			'\0'
+#define YED_JSON_OBJECT		"\0{}"
+#define YED_JSON_ARRAY		"\0[]"
 #define YED_JSON_FALSE		"\0false"
 #define YED_JSON_TRUE		"\0true"
 #define YED_JSON_NULL		"\0null"
@@ -61,9 +68,11 @@ int	yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *s
 int	yed_decode_string(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object);
 int	yed_decode_integer(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object);
 int	yed_decode_real(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object);
-int	yed_decode_bool(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, int bool_type);
+int	yed_decode_constant(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_type type);
 int	yed_shortest_real(double value, char *buffer, int size, boolean_t upper);
 double	yed_strtod(const char *str);
+
+boolean_t	yed_is_array_like(json_t *jansson_object);
 
 /* ydb_encode_s.c internal forward declarations */
 int	yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,

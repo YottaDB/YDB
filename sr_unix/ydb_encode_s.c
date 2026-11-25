@@ -38,6 +38,8 @@ STATICFNDCL	boolean_t	yed_integer_value(ydb_buffer_t buff, long long *value);
 STATICFNDCL	int		yed_significant_digits(ydb_buffer_t buff);
 STATICFNDCL	boolean_t	yed_is_prefixed_integer(ydb_buffer_t buff, long long *value);
 STATICFNDCL	boolean_t	yed_is_prefixed_real(ydb_buffer_t buff, double *value);
+STATICFNDCL	boolean_t	yed_is_object(ydb_buffer_t buff);
+STATICFNDCL	boolean_t	yed_is_array(ydb_buffer_t buff);
 STATICFNDCL	void		yed_shorten_reals(char *json);
 
 /*
@@ -163,6 +165,17 @@ int	ydb_encode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 		nextpool = NULL;
 		jansson_object = yed_new_object();
 		status = yed_encode_object(varname, subs_used, subsarray, data_value, jansson_object, NULL, NULL);
+		if (JSON_ARRAY == status)
+		{	/* The node's value is $char(0)_"[]", so it is an array, not an object: an empty one if it has no
+			 * nodes under it
+			 */
+			yed_object_decref(jansson_object);
+			jansson_object = yed_new_array();
+			if (YDB_DATA_VALUE_NODESC == data_value)
+				status = YDB_OK;
+			else
+				status = yed_encode_array(varname, subs_used, subsarray, jansson_object, NULL, NULL);
+		}
 	}
 	if (YDB_ERR_NODEEND == status)	/* YDB_ERR_NODEEND is not a real error */
 		status = YDB_OK;
@@ -213,10 +226,11 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 	const char	*root;
 	long long	value_ll;
 	double		value_d;
-	int		cur_subs_used, next_subs_used, i, status = YDB_OK;
+	int		return_code, cur_subs_used, next_subs_used, i, status = YDB_OK;
 	json_type	type;
 	json_t		*cur, *val;
 	char		*curpool = NULL, *nextpool = NULL, *valuepool = NULL, *buf_addr;
+	boolean_t	has_value;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
@@ -247,7 +261,8 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 	cur_value.len_alloc++;	/* Add 1 for the NUL that yed_value_type() writes after a number to convert it */
 	valuepool = system_malloc(cur_value.len_alloc);
 	cur_value.buf_addr = valuepool;
-	if (data_value % 2)	/* Handle root of tree's value if it has one */
+	has_value = (0 != (data_value % 2));
+	if (has_value)	/* Handle root of tree's value if it has one */
 	{
 		if (YDB_OK != (status = ydb_get_s(varname, subs_used, subsarray, &cur_value)))	/* Note assignment */
 		{
@@ -256,7 +271,33 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 			system_free(valuepool);
 			return status;
 		}
-		if (0 == cur_value.len_used)
+		/* $char(0)_"{}" and $char(0)_"[]" aren't values of the node, so neither is written as its "" key; see
+		 * yed_decode_constant(). $char(0)_"{}" says the node is an object, which obj is.
+		 */
+		if (yed_is_object(cur_value))
+			has_value = FALSE;
+		else if (yed_is_array(cur_value))
+		{	/* $char(0)_"[]" says the node is an array, unless the subscripts under it aren't exactly 0 through
+			 * n - 1, so return JSON_ARRAY for the caller to write one in place of obj. Only the top node of
+			 * ydb_encode_s() can have a value and nothing under it here, and that is an empty array.
+			 */
+			has_value = FALSE;
+			if (YDB_DATA_VALUE_NODESC == data_value)
+			{
+				assert(NULL == ret_subs_used);
+				status = JSON_ARRAY;
+			}
+			else
+			{
+				status = ydb_node_next_s(varname, subs_used, subsarray, &next_subs_used, next_subsarray);
+				if (YDB_OK == status)
+					status = yed_array_test(varname, subs_used + 1, next_subsarray);
+				if (YED_ARRAY == status)
+					status = JSON_ARRAY;
+				next_subs_used = YDB_MAX_SUBS;
+			}
+		}
+		else if (0 == cur_value.len_used)
 			val = yed_new_string(cur_value.buf_addr, cur_value.len_used);
 		else if (yed_is_false(cur_value))
 			val = yed_new_false();
@@ -270,7 +311,8 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 			val = yed_new_real(value_d);
 		else
 			val = yed_new_string(cur_value.buf_addr, cur_value.len_used);
-		if (-1 == yed_set_object(cur, root, val))
+		/* A NULL val, as from a string that isn't valid UTF-8, makes yed_set_object() return -1 */
+		if (has_value && (-1 == yed_set_object(cur, root, val)))
 		{
 			char	*errsrc;
 			int	len, errmsg_len;
@@ -369,8 +411,9 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 			}
 		}
 		else if (YDB_DATA_VALUE_DESC == data_value)
-		{	/* Has a subtree and data. Should be represented as an object. This can never be YDB_DATA_NOVALUE_DESC
-			 * because data_value comes from a previous call to ydb_node_next_s(), so must have data.
+		{	/* Has a subtree and data. Should be represented as an object, unless its value is $char(0)_"[]" and
+			 * the subscripts under it are 0 through n - 1. This can never be YDB_DATA_NOVALUE_DESC because
+			 * data_value comes from a previous call to ydb_node_next_s(), so must have data.
 			 */
 			val = yed_new_object();
 			next_subsarray[subs_used].buf_addr[next_subsarray[subs_used].len_used] = YED_NUL;
@@ -395,8 +438,17 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 				status = ERR_JANSSONENCODEERROR;
 				break;
 			}
-			if (YDB_OK != (status = yed_encode_object(varname, next_subs_used, next_subsarray,
-					data_value, val, &cur_subs_used, cur_subsarray)))	/* Note assignment */
+			status = yed_encode_object(varname, next_subs_used, next_subsarray, data_value, val, &cur_subs_used,
+					cur_subsarray);
+			if (JSON_ARRAY == status)
+			{	/* The node's value is $char(0)_"[]", so it is an array: set one in place of the object */
+				val = yed_new_array();
+				return_code = yed_set_object(cur, next_subsarray[subs_used].buf_addr, val);
+				assert(-1 != return_code);
+				status = yed_encode_array(varname, next_subs_used, next_subsarray, val, &cur_subs_used,
+						cur_subsarray);
+			}
+			if (YDB_OK != status)
 				break;
 		}
 		else
@@ -407,6 +459,10 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 				break;
 			if (0 == cur_value.len_used)
 				val = yed_new_string(cur_value.buf_addr, cur_value.len_used);
+			else if (yed_is_object(cur_value))
+				val = yed_new_object();		/* $char(0)_"{}", stored by yed_decode_object() */
+			else if (yed_is_array(cur_value))
+				val = yed_new_array();		/* $char(0)_"[]", stored by yed_decode_array() */
 			else if (yed_is_false(cur_value))
 				val = yed_new_false();
 			else if (yed_is_true(cur_value))
@@ -576,14 +632,23 @@ int yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffe
 				break;
 		}
 		else if (YDB_DATA_VALUE_DESC == data_value)
-		{	/* Has a subtree and data. Should be represented as an object. This can never be YDB_DATA_NOVALUE_DESC
-			 * because data_value comes from a previous call to ydb_node_next_s(), so must have data.
+		{	/* Has a subtree and data. Should be represented as an object, unless its value is $char(0)_"[]" and
+			 * the subscripts under it are 0 through n - 1. This can never be YDB_DATA_NOVALUE_DESC because
+			 * data_value comes from a previous call to ydb_node_next_s(), so must have data.
 			 */
 			val = yed_new_object();
-			return_code = yed_set_array(cur, val);
+			status = yed_encode_object(varname, next_subs_used, next_subsarray, data_value, val, &cur_subs_used,
+					cur_subsarray);
+			if (JSON_ARRAY == status)
+			{	/* The node's value is $char(0)_"[]", so it is an array: write one in place of the object */
+				yed_object_decref(val);
+				val = yed_new_array();
+				status = yed_encode_array(varname, next_subs_used, next_subsarray, val, &cur_subs_used,
+						cur_subsarray);
+			}
+			return_code = yed_set_array(cur, val);	/* cur frees val from here on, whatever status is */
 			assert(-1 != return_code);
-			if (YDB_OK != (status = yed_encode_object(varname, next_subs_used, next_subsarray,
-					data_value, val, &cur_subs_used, cur_subsarray)))	/* Note assignment */
+			if (YDB_OK != status)
 				break;
 		}
 		else
@@ -594,6 +659,10 @@ int yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffe
 				break;
 			if (0 == cur_value.len_used)
 				val = yed_new_string(cur_value.buf_addr, cur_value.len_used);
+			else if (yed_is_object(cur_value))
+				val = yed_new_object();		/* $char(0)_"{}", stored by yed_decode_object() */
+			else if (yed_is_array(cur_value))
+				val = yed_new_array();		/* $char(0)_"[]", stored by yed_decode_array() */
 			else if (yed_is_false(cur_value))
 				val = yed_new_false();
 			else if (yed_is_true(cur_value))
@@ -955,8 +1024,34 @@ STATICFNDEF void yed_shorten_reals(char *json)
 }
 
 /*
+ * An empty JSON object or one whose keys are exactly 0 through n - 1 has a NUL prefix to disambiguate it from the
+ * string "{}" when stored in M arrays. See note at yed_decode_constant() in ydb_decode_s.c.
+ */
+STATICFNDEF boolean_t yed_is_object(ydb_buffer_t buff)
+{
+	if (STR_LIT_LEN(YED_JSON_OBJECT) != buff.len_used)
+		return FALSE;
+	if (0 != MEMCMP_LIT(buff.buf_addr, YED_JSON_OBJECT))
+		return FALSE;
+	return TRUE;
+}
+
+/*
+ * An empty JSON array has a NUL prefix to disambiguate it from the string "[]" when stored in M arrays. See note at
+ * yed_decode_constant() in ydb_decode_s.c.
+ */
+STATICFNDEF boolean_t yed_is_array(ydb_buffer_t buff)
+{
+	if (STR_LIT_LEN(YED_JSON_ARRAY) != buff.len_used)
+		return FALSE;
+	if (0 != MEMCMP_LIT(buff.buf_addr, YED_JSON_ARRAY))
+		return FALSE;
+	return TRUE;
+}
+
+/*
  * The JSON false type has a NUL prefix to disambiguate it from the string "false" when stored in M arrays. See note at
- * yed_decode_bool() in ydb_decode_s.c.
+ * yed_decode_constant() in ydb_decode_s.c.
  */
 inline boolean_t yed_is_false(ydb_buffer_t buff)
 {
@@ -969,7 +1064,7 @@ inline boolean_t yed_is_false(ydb_buffer_t buff)
 
 /*
  * The JSON true type has a NUL prefix to disambiguate it from the string "true" when stored in M arrays. See note at
- * yed_decode_bool() in ydb_decode_s.c.
+ * yed_decode_constant() in ydb_decode_s.c.
  */
 inline boolean_t yed_is_true(ydb_buffer_t buff)
 {
@@ -982,7 +1077,7 @@ inline boolean_t yed_is_true(ydb_buffer_t buff)
 
 /*
  * The JSON null type has a NUL prefix to disambiguate it from the string "null" when stored in M arrays. See note at
- * yed_decode_bool() in ydb_decode_s.c.
+ * yed_decode_constant() in ydb_decode_s.c.
  */
 inline boolean_t yed_is_null(ydb_buffer_t buff)
 {

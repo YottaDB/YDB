@@ -30,7 +30,7 @@ GBLREF	zydecode_glvn_ptr	dglvnp;
 /* Jansson function pointers */
 GBLDEF	json_t		*(*yed_decode_json)(const char *, size_t, size_t, json_error_t *),
 			*(*yed_obj_next_value)(void *),
-			*(*yed_get_value)(const json_t *, size_t),
+			*(*yed_get_arr_value)(const json_t *, size_t),
 			*(*yed_new_object)(void),
 			*(*yed_new_array)(void),
 			*(*yed_new_string)(const char *, size_t),
@@ -44,7 +44,8 @@ GBLDEF	void		*(*yed_get_obj_iter)(json_t *),
 			(*yed_object_delete)(json_t *);
 GBLDEF	const char	*(*yed_obj_next_key)(void *),
 			*(*yed_get_string_value)(const json_t *);
-GBLDEF	size_t		(*yed_get_size)(const json_t *);
+GBLDEF	size_t		(*yed_get_arr_size)(const json_t *),
+			(*yed_get_obj_size)(const json_t *);
 GBLDEF	char		*(*yed_encode_json)(const json_t *, size_t);
 GBLDEF	long long	(*yed_get_int_value)(const json_t *);
 GBLDEF	double		(*yed_get_real_value)(const json_t *);
@@ -164,6 +165,46 @@ int ydb_decode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 	return status;
 }
 
+/*
+ * Tests if a JSON object needs $char(0)_"{}" stored at its node to come back out of ydb_encode_s() as an object. An
+ * empty object has no nodes under it, so nothing else would show it was there. An object whose keys are exactly 0
+ * through n - 1 has the nodes of an array, which yed_array_test() would take for one. Since JSON object keys are
+ * unique, its keys are exactly 0 through n - 1 if each is an integer from 0 through n - 1. An object with a "" key
+ * needs nothing. If the "" key's value is a scalar, the object's node holds it, and ydb_encode_s() writes a node that
+ * has a value and nodes under it as an object. If that value is an object or array, yed_decode_object() stores it under
+ * a null subscript, which ydb_encode_s() writes as the "" key, and as a null subscript is not an integer, the node is
+ * written as an object. If an object's only key is "" and that key's value is a scalar, the object comes back as the
+ * scalar below the top, as nothing else shows it was there. At the top, where ydb_encode_s() always writes an object or
+ * array, it writes a scalar as the "" key, so the object comes back as it was.
+ */
+boolean_t yed_is_array_like(json_t *jansson_object)
+{
+	void		*iterator;
+	const char	*key;
+	ydb_buffer_t	key_buffer;
+	long long	value;
+	size_t		size, key_len;
+	char		digits[MAX_DIGITS_IN_INT8 + 1];
+
+	size = yed_get_obj_size(jansson_object);
+	for (iterator = yed_get_obj_iter(jansson_object); NULL != iterator; iterator = yed_obj_iter_next(jansson_object, iterator))
+	{
+		key = yed_obj_next_key(iterator);
+		key_len = strlen(key);
+		/* A key longer than any long long can't be an integer, and its length might not fit in len_used */
+		if (MAX_DIGITS_IN_INT8 < key_len)
+			return FALSE;
+		/* yed_is_integer() writes a NUL after the number, so give it a copy of the key, not Jansson's own */
+		memcpy(digits, key, key_len);
+		key_buffer.len_used = (unsigned int)key_len;
+		key_buffer.len_alloc = SIZEOF(digits);
+		key_buffer.buf_addr = digits;
+		if (!yed_is_integer(key_buffer, &value) || (0 > value) || (size <= (size_t)value))
+			return FALSE;
+	}
+	return TRUE;
+}
+
 int yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object)
 {
 	void		*iterator;
@@ -171,14 +212,21 @@ int yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *
 	int		cur_subs_used, str_size, status = YDB_OK;
 	const char	*root, *key;
 
-	root = "";	/* Used as a special JSON key to hold values at M array nodes that also have children at higher levels.
-			 * An empty string is allowed as a key in JSON, but not as a subscript in M (by default).
+	root = "";	/* The JSON key that holds either the value of an M node that also has nodes under it or the
+			 * nodes under a null subscript, which ydb_encode_s() writes as this key too
 			 */
+	if (yed_is_array_like(jansson_object))
+	{	/* Store $char(0)_"{}" at the node of an object that would come back as nothing or as an array */
+		status = yed_decode_constant(varname, subs_used, subsarray, JSON_OBJECT);
+		if (YDB_OK != status)
+			return status;
+	}
 	iterator = yed_get_obj_iter(jansson_object);
 	while (NULL != iterator)
 	{
 		cur_subs_used = subs_used;
 		key = yed_obj_next_key(iterator);
+		value = yed_obj_next_value(iterator);
 		if (0 != strcmp(key, root))	/* If this is the value that shares a variable name
 						 * and subscripts with the subtree, we don't want to
 						 * add an empty string ("") subscript.
@@ -198,7 +246,17 @@ int yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *
 				cur_subs_used++;
 			}
 		}
-		value = yed_obj_next_value(iterator);
+		else if ((JSON_OBJECT == value->type) || (JSON_ARRAY == value->type))
+		{	/* At the object's node, the members of an object or array under the "" key would be mixed with the
+			 * object's other keys, and the $char(0)_"{}" or $char(0)_"[]" of an empty one would be taken for
+			 * the node's own, so store it under a null subscript, which ydb_encode_s() writes as the "" key.
+			 * Where null subscripts aren't allowed, ydb_set_s() issues LVNULLSUBS or NULSUBSC.
+			 */
+			if (YDB_MAX_SUBS == cur_subs_used)
+				rts_error_csa(CSA_ARG(NULL) VARLSTCNT(1) ERR_MAXNRSUBSCRIPTS);
+			subsarray[cur_subs_used].len_used = 0;
+			cur_subs_used++;
+		}
 		switch (value->type)
 		{
 			case JSON_OBJECT:	/* object */
@@ -217,13 +275,13 @@ int yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *
 				status = yed_decode_real(varname, cur_subs_used, subsarray, value);
 				break;
 			case JSON_TRUE:		/* true */
-				status = yed_decode_bool(varname, cur_subs_used, subsarray, 1);
+				status = yed_decode_constant(varname, cur_subs_used, subsarray, JSON_TRUE);
 				break;
 			case JSON_FALSE:	/* false */
-				status = yed_decode_bool(varname, cur_subs_used, subsarray, 0);
+				status = yed_decode_constant(varname, cur_subs_used, subsarray, JSON_FALSE);
 				break;
 			default:		/* null */
-				status = yed_decode_bool(varname, cur_subs_used, subsarray, 2);
+				status = yed_decode_constant(varname, cur_subs_used, subsarray, JSON_NULL);
 		}
 		if (YDB_OK != status)
 			break;
@@ -238,9 +296,12 @@ int yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *s
 	int	cur_subs_used, status = YDB_OK;
 	size_t	array_size;
 
+	array_size = yed_get_arr_size(jansson_object);
+	/* An empty array has no nodes under it, so store $char(0)_"[]" at its own node */
+	if (0 == array_size)
+		return yed_decode_constant(varname, subs_used, subsarray, JSON_ARRAY);
 	if (YDB_MAX_SUBS == subs_used)
 		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(1) ERR_MAXNRSUBSCRIPTS);
-	array_size = yed_get_size(jansson_object);
 	for (int i = 0; i < array_size; i++)
 	{
 		cur_subs_used = subs_used;
@@ -272,7 +333,7 @@ int yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *s
 		assert(subsarray[cur_subs_used].len_used < subsarray[cur_subs_used].len_alloc);
 		snprintf(subsarray[cur_subs_used].buf_addr, subsarray[cur_subs_used].len_used + 1, "%d", i);
 		cur_subs_used++;
-		value = yed_get_value(jansson_object, (size_t)i);
+		value = yed_get_arr_value(jansson_object, (size_t)i);
 		switch (value->type)
 		{
 			case JSON_OBJECT:	/* object */
@@ -291,13 +352,13 @@ int yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *s
 				status = yed_decode_real(varname, cur_subs_used, subsarray, value);
 				break;
 			case JSON_FALSE:	/* false */
-				status = yed_decode_bool(varname, cur_subs_used, subsarray, 0);
+				status = yed_decode_constant(varname, cur_subs_used, subsarray, JSON_FALSE);
 				break;
 			case JSON_TRUE:		/* true */
-				status = yed_decode_bool(varname, cur_subs_used, subsarray, 1);
+				status = yed_decode_constant(varname, cur_subs_used, subsarray, JSON_TRUE);
 				break;
 			default:		/* null */
-				status = yed_decode_bool(varname, cur_subs_used, subsarray, 2);
+				status = yed_decode_constant(varname, cur_subs_used, subsarray, JSON_NULL);
 		}
 		if (YDB_OK != status)
 			break;
@@ -380,7 +441,7 @@ int yed_decode_integer(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t 
 	value_buffer.len_used = SNPRINTF(value_buffer.buf_addr, value_buffer.len_alloc, "%lld", value);
 	/* "%lld" writes a canonical M number if it has at most YED_M_DIGITS digits. A long long can have one more, and
 	 * one with more than YED_M_DIGITS significant digits isn't a canonical number, as M numbers can't hold it
-	 * exactly. Store that one as it is, after a NUL prefix; see the note at yed_decode_bool().
+	 * exactly. Store that one as it is, after a NUL prefix; see the note at yed_decode_constant().
 	 */
 	if (((YED_M_DIGITS + ((0 > value) ? 1 : 0)) < value_buffer.len_used) && !yed_is_canonical(value_buffer))
 	{
@@ -401,7 +462,7 @@ int yed_decode_real(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *su
 
 	value = yed_get_real_value(jansson_object);
 	if ((0 == value) && signbit(value))
-	{	/* M numbers have no negative zero, so store it after a NUL prefix; see the note at yed_decode_bool() */
+	{	/* M has no negative zero, so store it after a NUL prefix; see the note at yed_decode_constant() */
 		value_buffer.len_alloc = SIZEOF(YED_JSON_NEGATIVE_ZERO);
 		value_buffer.len_used = STR_LIT_LEN(YED_JSON_NEGATIVE_ZERO);
 		value_buffer.buf_addr = YED_JSON_NEGATIVE_ZERO;
@@ -411,7 +472,7 @@ int yed_decode_real(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *su
 	buffer[0] = YED_NUL;
 	len = yed_shortest_real(value, &buffer[1], SIZEOF(buffer) - 1, TRUE);
 	/* A number outside the range of M numbers, which "%G" always writes with an exponent, is stored as it is, after
-	 * the NUL prefix; see the note at yed_decode_bool(). Any other is converted to a canonical M number.
+	 * the NUL prefix; see the note at yed_decode_constant(). Any other is converted to a canonical M number.
 	 */
 	exponent = memchr(&buffer[1], 'E', len);
 	/* Note assignment */
@@ -470,41 +531,54 @@ double yed_strtod(const char *str)
 }
 
 /*
- * This function handles the JSON value types of false, true, and null (not strings). M does not support the false,
- * true, and null JSON data types, so we have to distinguish between false and "false", true and "true", null and "null"
- * while stored in M. So these values are stored as $char(0)_"true", $char(0)_"false", and $char(0)_"null" in M arrays.
- * A $char(0) character is supported as data in M arrays, but is not supported as a value when decoding in Jansson by
- * default. Thus a value such as "\0_true" cannot be decoded when used as a JSON value in Jansson, and this encoding is
- * therefore unambiguous. Storing the NUL byte at the beginning instead of the end of the string makes it less likely
- * that it will be confused for a normal C string terminator.
+ * Stores one of the YED_JSON_* constants at a node, for a JSON value that M has no way to hold as itself: an empty
+ * object or one whose keys are exactly 0 through n - 1 (see yed_is_array_like()), an empty array, true, false, or null.
+ * They are stored as $char(0)_"{}", $char(0)_"[]", $char(0)_"true", $char(0)_"false", and $char(0)_"null", so that M
+ * can tell an empty object from the string "{}", false from the string "false", and so on. No JSON string that Jansson
+ * decodes by default can start with a NUL, as it rejects "\u0000", so a NUL prefix can't be mistaken for a string's
+ * first character. A NUL at the start of the value, rather than at the end, is also less likely to be mistaken for the
+ * NUL that ends a C string. ydb_encode_s() writes each back as the JSON value it stands for, except $char(0)_"{}" and
+ * $char(0)_"[]" at a node that has nodes under it, where neither is a value. There, $char(0)_"{}" says to write the
+ * node as an object even if its subscripts are exactly 0 through n - 1. ydb_decode_s() stores $char(0)_"[]" only at a
+ * node with nothing under it, but M code can add nodes under an empty array, as under an empty object, so
+ * ydb_encode_s() writes a node with $char(0)_"[]" and nodes under it as it writes one without a value: as an array if
+ * its subscripts are exactly 0 through n - 1, and as an object if not.
  *
  * A JSON number that M numbers can't hold is also stored after a NUL prefix: an integer with more than 18 significant
  * digits as its digits, e.g. $char(0)_"1234567890123456789", a negative zero as $char(0)_"-0.0", and a real outside the
  * range of M numbers in its shortest "%G" form, e.g. $char(0)_"1.5E+50". None is a canonical number, so ydb_encode_s()
  * can tell them from a JSON string that is one and write them back as JSON numbers.
  *
- *	bool_type is one of:
- *		0 for false
- *		1 for true
- *		2 for null
+ *	type is JSON_OBJECT, JSON_ARRAY, JSON_TRUE, JSON_FALSE, or JSON_NULL
  */
-int yed_decode_bool(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, int bool_type)
+int yed_decode_constant(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_type type)
 {
 	ydb_buffer_t	value_buffer;
 
-	switch (bool_type)
+	switch (type)
 	{
-		case 0:
+		case JSON_OBJECT:
+			value_buffer.len_alloc = SIZEOF(YED_JSON_OBJECT);
+			value_buffer.len_used = STR_LIT_LEN(YED_JSON_OBJECT);
+			value_buffer.buf_addr = YED_JSON_OBJECT;
+			break;
+		case JSON_ARRAY:
+			value_buffer.len_alloc = SIZEOF(YED_JSON_ARRAY);
+			value_buffer.len_used = STR_LIT_LEN(YED_JSON_ARRAY);
+			value_buffer.buf_addr = YED_JSON_ARRAY;
+			break;
+		case JSON_FALSE:
 			value_buffer.len_alloc = SIZEOF(YED_JSON_FALSE);
 			value_buffer.len_used = STR_LIT_LEN(YED_JSON_FALSE);
 			value_buffer.buf_addr = YED_JSON_FALSE;
 			break;
-		case 1:
+		case JSON_TRUE:
 			value_buffer.len_alloc = SIZEOF(YED_JSON_TRUE);
 			value_buffer.len_used = STR_LIT_LEN(YED_JSON_TRUE);
 			value_buffer.buf_addr = YED_JSON_TRUE;
 			break;
 		default:
+			assert(JSON_NULL == type);
 			value_buffer.len_alloc = SIZEOF(YED_JSON_NULL);
 			value_buffer.len_used = STR_LIT_LEN(YED_JSON_NULL);
 			value_buffer.buf_addr = YED_JSON_NULL;
