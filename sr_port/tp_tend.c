@@ -459,6 +459,33 @@ boolean_t	tp_tend()
 						local_jnlpool = csa->jnlpool;
 					else
 						local_jnlpool = jnlpool;
+					if (NULL == local_jnlpool)
+					{	/* Replication is on in csa->repl_state but this process has no journal pool. This happens
+						 * if the first update of this region in the transaction was done while csd->repl_state
+						 * was repl_closed, for example while an online rollback was running (mur_open_files()
+						 * sets it to repl_closed until mur_close_files() restores it), as JNLPOOL_INIT_IF_NEEDED
+						 * checks csd->repl_state and so did not attach the journal pool. Restart the transaction
+						 * so that the updates in the next try attach the journal pool. If we hold crit, also sync csa
+						 * with csd (as the check of csa->jnl_state inside crit below does) so that the next try does
+						 * not come back here. Getting here while holding crit cannot happen with the current code,
+						 * as csd->repl_state is repl_closed only while an online rollback holds crit (from
+						 * mur_open_files() to mur_close_files()) or while MUPIP SET has standalone access. The sync
+						 * is there just in case. cdb_sc_jnlstatemod is a valid restart code in the final retry
+						 * (final_retry_ok in cdb_sc_table.h, and tp_restart() stays in the final retry for it), so
+						 * the restart below is safe even if we hold crit, and with the sync the next try commits.
+						 * Without the sync, a final retry that got here would restart with cdb_sc_jnlstatemod
+						 * again and again.
+						 */
+						if (csa->now_crit)
+						{
+							csa->jnl_state = csd->jnl_state;
+							csa->jnl_before_image = csd->jnl_before_image;
+							csa->repl_state = csd->repl_state;
+						}
+						status = cdb_sc_jnlstatemod;
+						TP_TRACE_HIST(CR_BLKEMPTY, NULL);
+						goto failed_skip_revert;
+					}
 					if (!update_jnlpool)
 					{
 						update_jnlpool = local_jnlpool;
