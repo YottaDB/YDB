@@ -209,7 +209,8 @@ int yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *
 {
 	void		*iterator;
 	json_t		*value;
-	int		cur_subs_used, str_size, status = YDB_OK;
+	int		cur_subs_used, status = YDB_OK;
+	size_t		str_size;
 	const char	*root, *key;
 
 	root = "";	/* The JSON key that holds either the value of an M node that also has nodes under it or the
@@ -293,8 +294,9 @@ int yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *
 int yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object)
 {
 	json_t	*value;
-	int	cur_subs_used, status = YDB_OK;
+	int	cur_subs_used, len, status = YDB_OK;
 	size_t	array_size;
+	char	subscript[MAX_DIGITS_IN_INT8];
 
 	array_size = yed_get_arr_size(jansson_object);
 	/* An empty array has no nodes under it, so store $char(0)_"[]" at its own node */
@@ -302,38 +304,31 @@ int yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *s
 		return yed_decode_constant(varname, subs_used, subsarray, JSON_ARRAY);
 	if (YDB_MAX_SUBS == subs_used)
 		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(1) ERR_MAXNRSUBSCRIPTS);
-	for (int i = 0; i < array_size; i++)
+	for (size_t i = 0; i < array_size; i++)
 	{
 		cur_subs_used = subs_used;
-		subsarray[cur_subs_used].len_used = snprintf(NULL, 0, "%d", i);
 		/*
-		 * In yed_decode_object() there is error handling to prevent a JSON key coming from the
-		 * decoder, that is longer than the allocation for a subscript in the subsarray, from being
-		 * copied in to it. Here, that is not necessary because instead of an arbitrary key, the
-		 * subscript that is stored in the subsarray is an integer representing the position in the
-		 * array.
+		 * Write the index as this level's subscript. As in yed_decode_object(), where a JSON key longer than
+		 * the subscript buffer issues an error rather than being copied into it, an index that doesn't fit
+		 * issues an error rather than being written past the buffer.
 		 *
-		 * The allocation size is either the actual max_key_size for the region if it's a global
-		 * and coming from op_zydecode(), the MAX_KEY_SZ for any region if it's a global and not
-		 * coming from op_zydecode(), or YDB_MAX_STR if it's a local.
-		 *
-		 * In the case of a global, the allocation, being the key size, will always be larger than a
-		 * single subscript stored in subsarray, and will return a GVSUBOFLOW error well before it
-		 * would get to a string representing a position in the JSON array being decoded, because the
-		 * key includes extra bytes for the key encoding. The key size includes the global name, and
-		 * all of the subscripts, but even if there is just one subscript that is really long, it
-		 * still will hit the GVSUBOFLOW error elsewhere before overflowing the allocation in subsarray.
-		 *
-		 * In the case of a local, the allocation is 1 MiB, and that can store a JSON array position that
-		 * is so ridiculously large that it is literally impossible. The JSON array would have to contain
-		 * more than 10^1048576 items!
-		 *
-		 * So we use an assert to capture the invariant instead.
+		 * The buffer holds YDB_MAX_STR bytes for a local and MAX_KEY_SZ for a global if not called by
+		 * op_zydecode(), both of which hold any index, as a size_t has at most MAX_DIGITS_IN_INT8 digits. For a
+		 * global, if called by op_zydecode(), it holds only the region's key size, which can be as small as 3
+		 * bytes. The key also holds the global's name, the subscripts before this one, and a delimiter after
+		 * each, so ydb_set_s() usually issues GVSUBOFLOW for an earlier element before the index outgrows the
+		 * buffer. But a key holds a number in about half as many bytes as it has digits, so with enough
+		 * elements, an index can still fit in the key and not in the buffer.
 		 */
-		assert(subsarray[cur_subs_used].len_used < subsarray[cur_subs_used].len_alloc);
-		snprintf(subsarray[cur_subs_used].buf_addr, subsarray[cur_subs_used].len_used + 1, "%d", i);
+		len = (int)(i2ascl((uchar_ptr_t)subscript, i) - (uchar_ptr_t)subscript);
+		if (subsarray[cur_subs_used].len_alloc < len)
+			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_PARAMINVALID, 4,
+				LEN_AND_LIT("buf_addr is too small for at least 1 array index in JSON input"),
+				LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_DECODE)));
+		memcpy(subsarray[cur_subs_used].buf_addr, subscript, len);
+		subsarray[cur_subs_used].len_used = len;
 		cur_subs_used++;
-		value = yed_get_arr_value(jansson_object, (size_t)i);
+		value = yed_get_arr_value(jansson_object, i);
 		switch (value->type)
 		{
 			case JSON_OBJECT:	/* object */
@@ -370,38 +365,42 @@ int yed_decode_string(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *
 {
 	const char	*value;
 	ydb_buffer_t	value_buffer = {0};
+	boolean_t	prefix = FALSE;
 	char		done;
 	int		status, record_size;
 	size_t		value_len;
 
 	value = yed_get_string_value(jansson_object);
 	assert(NULL != value);	/* This function should only be called if jansson_object was previously confirmed to be a string */
-	value_buffer.len_used = value_buffer.len_alloc = value_len = strlen(value);
-	value_buffer.len_alloc++;	/* Add 1 for the NUL */
-	value_buffer.buf_addr = (char *)value;
-	if (yed_is_canonical(value_buffer))
+	value_len = strlen(value);
+	if ((LYDB_VARREF_GLOBAL == decode_type) && zydecode_args)	/* zydecode_args is > 0 if called by op_zydecode() */
+		record_size = dglvnp->gblp[0]->s_gv_cur_region->max_rec_size;
+	else
+		record_size = YDB_MAX_STR;
+	/* Store the length in len_used, an unsigned int, only once it is known to fit in a record. A JSON string that
+	 * is a canonical number needs one more byte, for the NUL prefix that keeps it a string.
+	 */
+	if ((size_t)record_size >= value_len)
+	{
+		value_buffer.len_used = (unsigned int)value_len;
+		value_buffer.len_alloc = value_buffer.len_used + 1;	/* Add 1 for the NUL */
+		value_buffer.buf_addr = (char *)value;
+		prefix = yed_is_canonical(value_buffer);
+	}
+	if ((size_t)record_size < (value_len + prefix))
+		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_PARAMINVALID, 4,
+			LEN_AND_LIT("Size for string value is > max string size in JSON input"),
+			LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_DECODE)));
+	if (prefix)
 	{
 		value_buffer.len_alloc++;	/* Add 1 for the NUL character that will be prepended */
 		value_buffer.len_used++;	/* Add 1 for the NUL character that will be prepended */
 		value_buffer.buf_addr = system_malloc(value_buffer.len_alloc);
 		value_buffer.buf_addr[0] = YED_NUL;	/* Prepend a NUL to encode JSON strings that match canonical numbers */
-		memcpy(&value_buffer.buf_addr[1], (char *)value, value_buffer.len_used);	/* len_used is length of value */
-	}
-	if ((LYDB_VARREF_GLOBAL == decode_type) && zydecode_args)	/* zydecode_args is > 0 if called by op_zydecode() */
-		record_size = dglvnp->gblp[0]->s_gv_cur_region->max_rec_size;
-	else
-		record_size = YDB_MAX_STR;
-	if (record_size < value_buffer.len_used)
-	{
-		/* This indicates that a NUL was prepended to encode this, so we need to free it */
-		if (value_len < value_buffer.len_used)
-			system_free(value_buffer.buf_addr);
-		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_PARAMINVALID, 4,
-			LEN_AND_LIT("Size for string value is > max string size in JSON input"),
-			LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_DECODE)));
+		memcpy(&value_buffer.buf_addr[1], value, value_len);
 	}
 	status = ydb_set_s(varname, subs_used, subsarray, &value_buffer);
-	if (value_len < value_buffer.len_used)	/* This indicates that a NUL was prepended to encode this, so we need to free it */
+	if (prefix)
 		system_free(value_buffer.buf_addr);
 	return status;
 }
