@@ -54,6 +54,7 @@
 #include "zshow.h"
 #include "zwrite.h"
 #include "error.h"
+#include "error_trap.h"		/* for STACK_ZTRAP_EXPLICIT_NULL macro */
 #include "stpg_sort.h"
 #include "hashtab_objcode.h"
 #include "hashtab_str.h"
@@ -843,6 +844,13 @@ void stp_gcol_sort(size_t space_asked)	/* BYPASSOK */
 					break;
 				case MVST_MSAV:
 					m = &mvs->mv_st_cont.mvs_msav.v;
+					if (STACK_ZTRAP_EXPLICIT_NULL == m->str.len)
+					{	/* Saved copy of an explicitly null $ZTRAP (see op_newintrinsic()). The length is a
+						 * marker, not the length of a string, so there is nothing to protect.
+						 */
+						assert(&(TREF(dollar_ztrap)) == mvs->mv_st_cont.mvs_msav.addr);
+						continue;
+					}
 					break;
 				case MVST_STAB:
 					if (NULL != (symtab = mvs->mv_st_cont.mvs_stab))
