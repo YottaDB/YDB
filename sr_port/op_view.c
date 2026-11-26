@@ -578,6 +578,30 @@ void	op_view(int numarg, mval *keyword, ...)
 			 * Since we do not know if "act" will be 0 or not in gvcst_root_search, let us reset "collseq" to NULL here.
 			 */
 			gv_target->collseq = NULL;
+			/* Another process that accessed this global before the update has the collation of the old record,
+			 * and goes on building keys with that collation, which can store a key with a numeric subscript in a
+			 * global whose numeric subscripts now collate as strings (DBNONUMSUBS). So make every other process
+			 * redo its root searches, which read the collation from the directory tree, before its next commit
+			 * (see the MISMATCH_ROOT_CYCLES checks in "t_end" and "tp_tend"). A VIEW "YDIRTREE" in a TP transaction
+			 * (which %GBLDEF does not allow) takes effect only at TCOMMIT, so this is done only outside TP.
+			 */
+			if (!dollar_tlevel)
+			{	/* The update above was to the directory tree of cs_addrs (gv_target was cs_addrs->dir_tree), so that
+				 * is the region whose cycle to change. "reg" can be another region of a spanned global.
+				 */
+				csa = cs_addrs;
+				was_crit = csa->now_crit;
+				if (!was_crit)
+					grab_crit(gv_cur_region, NOT_APPLICABLE);
+				/* This process has nothing to redo for this update (its own root of the global was reset above).
+				 * So keep its cycle in step, unless something else had already changed the shared cycle.
+				 */
+				if (csa->root_search_cycle == csa->nl->root_search_cycle)
+					csa->root_search_cycle++;
+				csa->nl->root_search_cycle++;
+				if (!was_crit)
+					rel_crit(gv_cur_region);
+			}
 			break;
 		case VTK_YLCT:
 			if (arg)

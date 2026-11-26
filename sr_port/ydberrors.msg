@@ -100,6 +100,7 @@ RECSIZETOOSMALL	<RECORDSIZE [!UL] needs to be at least !UL if ICHSET or OCHSET i
 TRESTNEW	<Cannot restart transaction because the restart cannot undo an argumentless or exclusive NEW done after its TSTART>/error/fao=0
 EXPRTOODEEP	<Expression nesting depth exceeds maximum supported limit>/error/fao=0
 TRIGSUBS2BIG	<Trigger definition for global ^!AD with subscripts !AD has a subscript that is too long to fit in a key with the current collation of the global>/error/fao=4
+COLLCHANGED	<Collation of global ^!AD in database file !AD changed while the operation was in progress>/error/fao=4
 !
 ! If there are UNUSEDMSG* lines unused for more than one year and at least two non-patch releases, use them before adding new lines.
 !

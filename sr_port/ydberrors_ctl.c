@@ -90,6 +90,7 @@ LITDEF	err_msg ydberrors[] = {
 	{ "TRESTNEW", "Cannot restart transaction because the restart cannot undo an argumentless or exclusive NEW done after its TSTART", 0, 0 },
 	{ "EXPRTOODEEP", "Expression nesting depth exceeds maximum supported limit", 0, 0 },
 	{ "TRIGSUBS2BIG", "Trigger definition for global ^!AD with subscripts !AD has a subscript that is too long to fit in a key with the current collation of the global", 4, 0 },
+	{ "COLLCHANGED", "Collation of global ^!AD in database file !AD changed while the operation was in progress", 4, 0 },
 };
 
 
@@ -103,7 +104,7 @@ GBLDEF	err_ctl ydberrors_ctl = {
 	256,
 	"YDB",
 	&ydberrors[0],
-	73,
+	74,
 	&ydberrors_undocarr[0],
 	1
 };

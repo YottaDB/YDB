@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2025 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -72,6 +72,7 @@ GBLREF	unsigned int	t_tries_dbg;
 # endif
 
 error_def(ERR_ACTCOLLMISMTCH);
+error_def(ERR_COLLCHANGED);
 error_def(ERR_GVGETFAIL);
 error_def(ERR_NCTCOLLSPGBL);
 
@@ -186,6 +187,7 @@ void gvcst_redo_root_search()
 	DEBUG_ONLY(boolean_t	dbg_now_crit;)
 	uint4			lcl_onln_rlbkd_cycle;
 	boolean_t		expand_prev_key;
+	uint4			oldact, oldnct;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
@@ -211,7 +213,31 @@ void gvcst_redo_root_search()
 	/* save global variables now that we are going to do the root search in the middle of the current transaction */
 	SAVE_ROOTSRCH_ENTRY_STATE;
 	lcl_onln_rlbkd_cycle = cs_addrs->db_onln_rlbkd_cycle;
+	oldact = gv_target->act;
+	oldnct = gv_target->nct;
 	GVCST_ROOT_SEARCH;
+	if (gv_target->root && ((oldact != gv_target->act) || (oldnct != gv_target->nct))
+		&& (gv_currkey->end > (gv_target->gvname.var_name.len + 1)))
+	{	/* The collation of the global changed (e.g. through %GBLDEF in another process) after this process built the
+		 * key of the current (non-TP) operation with the old collation. Going on with that key could store or look
+		 * for a key in the wrong form (e.g. DBNONUMSUBS). The error below goes to the condition handler of this
+		 * function (gvcst_redo_root_search_ch), which restores the state that SAVE_ROOTSRCH_ENTRY_STATE saved above.
+		 * gv_target has the new collation now, so the operation works if done again.
+		 * A key that has no subscripts (the last check above) does not depend on the collation, so there is
+		 * no error in that case. That subscriptless check also covers a gv_target whose collation this
+		 * process has not read yet. Such a gv_target has act and nct 0 when it is allocated, and gets the
+		 * collation of the global from its first root search ("gvcst_root_search"). If that first root
+		 * search restarts, "t_retry" can invoke this function for the gv_target (see T_RETRY_AND_CLEANUP).
+		 * The root search here then reads the collation for the first time, so act and nct change from 0
+		 * although no process changed the collation. The key has no subscripts yet in that case, as the
+		 * subscripts of a key are added only after the first root search of its gv_target, so there is no
+		 * error.
+		 * The check uses gv_currkey->end and not gv_currkey->prev, as MUPIP REORG sets only gv_currkey->end when
+		 * it builds a key (see mu_reorg.c), so gv_currkey->prev can be left over from an earlier key there.
+		 */
+		RTS_ERROR_CSA_ABT(cs_addrs, VARLSTCNT(6) ERR_COLLCHANGED, 4, gv_target->gvname.var_name.len,
+			gv_target->gvname.var_name.addr, DB_LEN_STR(gv_cur_region));
+	}
 	if (lcl_onln_rlbkd_cycle != cs_addrs->nl->db_onln_rlbkd_cycle)
 		TREF(rlbk_during_redo_root) = TRUE;
 	assert(cs_addrs->now_crit == dbg_now_crit); /* ensure crit state remains same AFTER gvcst_root_search */
