@@ -19,7 +19,7 @@
  * YED_NUL is a convenience for the ASCII NUL byte, which is used to end C strings and to encode JSON strings that would
  * otherwise be coerced into canonical numbers.
  *
- * The YED_JSON_FALSE, YED_JSON_TRUE, and YED_JSON_NULL constants represent the JSON value types: false, true, and null.
+ * The YED_JSON_TRUE, YED_JSON_FALSE, and YED_JSON_NULL constants represent the JSON value types: true, false, and null.
  * They have a NUL prefix (a byte that isn't allowed in JSON that Jansson decodes by default) to disambiguate them from
  * their string counterparts when stored in M arrays.
  *
@@ -52,8 +52,8 @@
 #define YED_NUL			'\0'
 #define YED_JSON_OBJECT		"\0{}"
 #define YED_JSON_ARRAY		"\0[]"
-#define YED_JSON_FALSE		"\0false"
 #define YED_JSON_TRUE		"\0true"
+#define YED_JSON_FALSE		"\0false"
 #define YED_JSON_NULL		"\0null"
 #define YED_JSON_NEGATIVE_ZERO	"\0-0.0"
 #define YED_PRECISION		15
@@ -62,44 +62,21 @@
 #define YED_M_EXP_MIN		-43
 #define YED_M_EXP_MAX		46
 
-/* ydb_decode_s.c internal forward declarations */
-int	yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object);
-int	yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object);
-int	yed_decode_string(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object);
-int	yed_decode_integer(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object);
-int	yed_decode_real(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object);
-int	yed_decode_constant(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_type type);
+/* Functions defined in ydb_decode_s.c that ydb_encode_s.c also uses */
 int	yed_shortest_real(double value, char *buffer, int size, boolean_t upper);
 double	yed_strtod(const char *str);
-
-boolean_t	yed_is_array_like(json_t *jansson_object);
-
-/* ydb_encode_s.c internal forward declarations */
-int	yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
-		unsigned int data_value, json_t *obj, int *ret_subs_used, ydb_buffer_t *ret_subsarray);
-int	yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
-		json_t *obj, int *ret_subs_used, ydb_buffer_t *ret_subsarray);
-int	yed_array_test(const ydb_buffer_t *varname, int order_subs_used, ydb_buffer_t *order_subsarray);
-
-boolean_t	yed_is_canonical(ydb_buffer_t buff);
-boolean_t	yed_is_integer(ydb_buffer_t buff, long long *value);
-boolean_t	yed_is_true(ydb_buffer_t buff);
-boolean_t	yed_is_false(ydb_buffer_t buff);
-boolean_t	yed_is_null(ydb_buffer_t buff);
-boolean_t	yed_is_descendant_of(int subs_used, const ydb_buffer_t *subsarray,
-			int next_subs_used, ydb_buffer_t *next_subsarray);
-boolean_t	yed_same_node_next(int cur_subs_used, const ydb_buffer_t *cur_subsarray,
-			int next_subs_used, ydb_buffer_t *next_subsarray);
-
-/* ydb_encode_s.c and ydb_decode_s.c internal forward declarations */
 void	yed_dl_load(char *ydb_caller_fn);
 void	yed_object_decref(json_t *json);
 
-/* ydb_encode_s.c and ydb_decode_s.c external declarations */
+/* Functions defined in ydb_encode_s.c that ydb_decode_s.c also uses */
+boolean_t	yed_is_canonical(ydb_buffer_t buff);
+boolean_t	yed_is_integer(ydb_buffer_t buff, long long *value);
+
+/* Defined in gbldefs.c */
 GBLREF	boolean_t	yed_lydb_rtn;
 GBLREF	boolean_t	yed_dl_complete;
 
-/* Jansson external function pointer declarations */
+/* Jansson function pointers defined in ydb_decode_s.c that ydb_encode_s.c also uses */
 GBLREF	json_t	*(*yed_new_object)(void),
 		*(*yed_new_array)(void),
 		*(*yed_new_string)(const char *, size_t),
@@ -108,7 +85,6 @@ GBLREF	json_t	*(*yed_new_object)(void),
 		*(*yed_new_true)(void),
 		*(*yed_new_false)(void),
 		*(*yed_new_null)(void);
-GBLREF	void	(*yed_object_delete)(json_t *);
 GBLREF	char	*(*yed_encode_json)(const json_t *, size_t);
 GBLREF	int	(*yed_set_object)(json_t *, const char *, json_t *),
 		(*yed_set_array)(json_t *, json_t *);

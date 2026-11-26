@@ -22,8 +22,6 @@
 #include "deferred_events_queue.h"
 #include "zshow.h"				/* for format2zwr() */
 
-#define YED_ARRAY	1	/* Subscript level fits the pattern of a JSON array in yed_array_test() */
-
 GBLREF	volatile int4		outofband;
 GBLREF	int			zyencode_args;
 GBLREF	zyencode_glvn_ptr	eglvnp;
@@ -34,13 +32,26 @@ STATICDEF	int		key_size;
 
 STATICDEF	boolean_t	yed_full_precision;	/* Write reals with YED_MAX_PRECISION; see ydb_encode_s() */
 
-STATICFNDCL	json_type	yed_value_type(ydb_buffer_t *buff, long long *value_ll, double *value_d);
-STATICFNDCL	boolean_t	yed_integer_value(ydb_buffer_t buff, long long *value);
+STATICFNDCL	int		yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
+					unsigned int data_value, json_t *obj, int *ret_subs_used, ydb_buffer_t *ret_subsarray);
+STATICFNDCL	int		yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
+					json_t *obj, int *ret_subs_used, ydb_buffer_t *ret_subsarray);
 STATICFNDCL	int		yed_significant_digits(ydb_buffer_t buff);
+STATICFNDCL	json_type	yed_value_type(ydb_buffer_t *buff, long long *value_ll, double *value_d);
+STATICFNDCL	boolean_t	yed_array_test(const ydb_buffer_t *varname, int order_subs_used, ydb_buffer_t *order_subsarray,
+					int *status);
+STATICFNDCL	boolean_t	yed_integer_value(ydb_buffer_t buff, long long *value);
 STATICFNDCL	boolean_t	yed_is_prefixed_integer(ydb_buffer_t buff, long long *value);
 STATICFNDCL	boolean_t	yed_is_prefixed_real(ydb_buffer_t buff, double *value);
 STATICFNDCL	boolean_t	yed_is_object(ydb_buffer_t buff);
 STATICFNDCL	boolean_t	yed_is_array(ydb_buffer_t buff);
+STATICFNDCL	boolean_t	yed_is_true(ydb_buffer_t buff);
+STATICFNDCL	boolean_t	yed_is_false(ydb_buffer_t buff);
+STATICFNDCL	boolean_t	yed_is_null(ydb_buffer_t buff);
+STATICFNDCL	boolean_t	yed_is_descendant_of(int subs_used, const ydb_buffer_t *subsarray, int next_subs_used,
+					ydb_buffer_t *next_subsarray);
+STATICFNDCL	boolean_t	yed_same_node_next(int cur_subs_used, const ydb_buffer_t *cur_subsarray, int next_subs_used,
+					ydb_buffer_t *next_subsarray);
 STATICFNDCL	void		yed_shorten_reals(char *json);
 STATICFNDCL	char		*yed_node_name(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray);
 
@@ -70,7 +81,6 @@ int	ydb_encode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 	int		encode_svn_index, status = YDB_OK, next_subs_used, i;
 	json_t		*jansson_object = NULL;
 	char		*nextpool = NULL;
-	size_t		size;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
@@ -152,9 +162,9 @@ int	ydb_encode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 		next_subsarray[i].buf_addr = &nextpool[key_size * i];
 	}
 	next_subs_used = YDB_MAX_SUBS;
-	if ((YDB_DATA_NOVALUE_DESC == data_value) &&	/* Note both assignments */
+	if ((YDB_DATA_NOVALUE_DESC == data_value) &&	/* Note assignment */
 		(YDB_OK == (status = ydb_node_next_s(varname, subs_used, subsarray, &next_subs_used, next_subsarray))) &&
-		(YED_ARRAY == (status = yed_array_test(varname, subs_used + 1, next_subsarray))))
+		yed_array_test(varname, subs_used + 1, next_subsarray, &status))
 	{
 		system_free(nextpool);
 		nextpool = NULL;
@@ -221,7 +231,7 @@ int	ydb_encode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 	return status;
 }
 
-int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
+STATICFNDEF int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
 			unsigned int data_value, json_t *obj, int *ret_subs_used, ydb_buffer_t *ret_subsarray)
 {
 	ydb_buffer_t	cur_subsarray[YDB_MAX_SUBS] = {0}, next_subsarray[YDB_MAX_SUBS] = {0}, cur_value = {0};
@@ -231,11 +241,9 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 	int		return_code, cur_subs_used, next_subs_used, i, status = YDB_OK;
 	json_type	type;
 	json_t		*cur, *val;
-	char		*curpool = NULL, *nextpool = NULL, *valuepool = NULL, *buf_addr;
+	char		*curpool = NULL, *nextpool = NULL, *valuepool = NULL;
 	boolean_t	has_value;
-	DCL_THREADGBL_ACCESS;
 
-	SETUP_THREADGBL_ACCESS;
 	cur = obj;
 	root = "";	/* Used as a special JSON key to hold values at M array nodes that also have children at higher levels.
 			 * An empty string is allowed as a key in JSON, but not as a subscript in M (by default).
@@ -292,19 +300,17 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 			else
 			{
 				status = ydb_node_next_s(varname, subs_used, subsarray, &next_subs_used, next_subsarray);
-				if (YDB_OK == status)
-					status = yed_array_test(varname, subs_used + 1, next_subsarray);
-				if (YED_ARRAY == status)
+				if ((YDB_OK == status) && yed_array_test(varname, subs_used + 1, next_subsarray, &status))
 					status = JSON_ARRAY;
 				next_subs_used = YDB_MAX_SUBS;
 			}
 		}
 		else if (0 == cur_value.len_used)
 			val = yed_new_string(cur_value.buf_addr, cur_value.len_used);
-		else if (yed_is_false(cur_value))
-			val = yed_new_false();
 		else if (yed_is_true(cur_value))
 			val = yed_new_true();
+		else if (yed_is_false(cur_value))
+			val = yed_new_false();
 		else if (yed_is_null(cur_value))
 			val = yed_new_null();
 		else if (JSON_INTEGER == (type = yed_value_type(&cur_value, &value_ll, &value_d)))	/* Note assignment */
@@ -386,8 +392,8 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 			/* Note assignment */
 			if (YDB_OK != (status = ydb_data_s(varname, subs_used + 1, next_subsarray, &data_value)))
 				break;
-			if ((YDB_DATA_NOVALUE_DESC == data_value) &&	/* Note assignment */
-					(YED_ARRAY == (status = yed_array_test(varname, subs_used + 2, next_subsarray))))
+			if ((YDB_DATA_NOVALUE_DESC == data_value) &&
+					yed_array_test(varname, subs_used + 2, next_subsarray, &status))
 				val = yed_new_array();
 			else if (YDB_OK == status)
 				val = yed_new_object();
@@ -481,10 +487,10 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 				val = yed_new_object();		/* $char(0)_"{}", stored by yed_decode_object() */
 			else if (yed_is_array(cur_value))
 				val = yed_new_array();		/* $char(0)_"[]", stored by yed_decode_array() */
-			else if (yed_is_false(cur_value))
-				val = yed_new_false();
 			else if (yed_is_true(cur_value))
 				val = yed_new_true();
+			else if (yed_is_false(cur_value))
+				val = yed_new_false();
 			else if (yed_is_null(cur_value))
 				val = yed_new_null();
 			/* Note assignment */
@@ -556,7 +562,7 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 	return status;
 }
 
-int yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
+STATICFNDEF int yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
 			json_t *obj, int *ret_subs_used, ydb_buffer_t *ret_subsarray)
 {
 	ydb_buffer_t	cur_subsarray[YDB_MAX_SUBS] = {0}, next_subsarray[YDB_MAX_SUBS] = {0}, cur_value = {0};
@@ -566,10 +572,8 @@ int yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffe
 	int		return_code, cur_subs_used, next_subs_used, i, status = YDB_OK;
 	json_type	type;
 	json_t		*cur, *val;
-	char		*curpool = NULL, *nextpool = NULL, *valuepool = NULL, *buf_addr;
-	DCL_THREADGBL_ACCESS;
+	char		*curpool = NULL, *nextpool = NULL, *valuepool = NULL;
 
-	SETUP_THREADGBL_ACCESS;
 	cur = obj;
 	assert((0 <= subs_used) && (YDB_MAX_SUBS >= subs_used));
 	curpool = system_malloc(YDB_MAX_SUBS * key_size);
@@ -627,8 +631,8 @@ int yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffe
 			/* Note assignment */
 			if (YDB_OK != (status = ydb_data_s(varname, subs_used + 1, next_subsarray, &data_value)))
 				break;
-			if ((YDB_DATA_NOVALUE_DESC == data_value) &&	/* Note assignment */
-					(YED_ARRAY == (status = yed_array_test(varname, subs_used + 2, next_subsarray))))
+			if ((YDB_DATA_NOVALUE_DESC == data_value) &&
+					yed_array_test(varname, subs_used + 2, next_subsarray, &status))
 			{
 				val = yed_new_array();
 				return_code = yed_set_array(cur, val);
@@ -681,10 +685,10 @@ int yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffe
 				val = yed_new_object();		/* $char(0)_"{}", stored by yed_decode_object() */
 			else if (yed_is_array(cur_value))
 				val = yed_new_array();		/* $char(0)_"[]", stored by yed_decode_array() */
-			else if (yed_is_false(cur_value))
-				val = yed_new_false();
 			else if (yed_is_true(cur_value))
 				val = yed_new_true();
+			else if (yed_is_false(cur_value))
+				val = yed_new_false();
 			else if (yed_is_null(cur_value))
 				val = yed_new_null();
 			/* Note assignment */
@@ -757,45 +761,36 @@ int yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffe
 }
 
 /*
- *  Tests if the variable subscript level fits the pattern of a JSON array;
- *	first subscript is 0
- *	next subscript is 1
- *	and so on, increasing by 1, no strings or real numbers, et al.
- *	until the subscript level ends
- *
- *  Return type is one of:
- *	1  YED_ARRAY  - Subscript level fits the pattern of a JSON array
- *	0  YDB_OK     - Subscript level does not fit the pattern of a JSON array (overloaded for simpler logic)
- *	Anything else - ydb_subscript_next_s() has returned something other than YDB_OK
+ * Tests if the subscript level fits the pattern of a JSON array: its first subscript is 0, the next is 1, and so on,
+ * each an integer 1 more than the one before, until the level ends. Sets status to YDB_OK or to what
+ * ydb_subscript_next_s() returned if it failed, in which case it returns FALSE. Unless it fails, it leaves the level's
+ * subscript at the first node at that level.
  */
-inline int yed_array_test(const ydb_buffer_t *varname, int order_subs_used, ydb_buffer_t *order_subsarray)
+STATICFNDEF boolean_t yed_array_test(const ydb_buffer_t *varname, int order_subs_used, ydb_buffer_t *order_subsarray,
+				int *status)
 {
-	int		status = YDB_OK, rstatus = YDB_OK;
 	long long	prev_value_ll, value_ll;
+	boolean_t	is_array;
 
+	*status = YDB_OK;
 	if (!yed_is_integer(order_subsarray[order_subs_used - 1], &value_ll) || (0 != value_ll))
-		return YDB_OK;
+		return FALSE;
 	prev_value_ll = value_ll;
 	while (YDB_OK ==	/* Note assignment */
-		(status = ydb_subscript_next_s(varname, order_subs_used, order_subsarray, &order_subsarray[order_subs_used - 1])))
+		(*status = ydb_subscript_next_s(varname, order_subs_used, order_subsarray, &order_subsarray[order_subs_used - 1])))
 	{
 		if (!yed_is_integer(order_subsarray[order_subs_used - 1], &value_ll) || ((prev_value_ll + 1) != value_ll))
-		{
-			status = YDB_OK;
 			break;
-		}
 		prev_value_ll = value_ll;
 	}
-	if ((YDB_ERR_NODEEND != status) && (YDB_OK != status))
-		return status;
-	/* Reset last subscript to empty string and then reset array to the first node at this level */
+	/* YDB_ERR_NODEEND is not a real error - it means every subscript at the level fit the pattern */
+	is_array = (YDB_ERR_NODEEND == *status);
+	if (!is_array && (YDB_OK != *status))
+		return FALSE;
+	/* Reset the last subscript to an empty string and then to the first node at this level */
 	order_subsarray[order_subs_used - 1].len_used = 0;
-	if (YDB_OK !=
-		(rstatus = ydb_subscript_next_s(varname, order_subs_used, order_subsarray, &order_subsarray[order_subs_used - 1])))
-		return rstatus;
-	if (YDB_ERR_NODEEND == status)	/* YDB_ERR_NODEEND is not a real error - it means we have a full array */
-		return YED_ARRAY;
-	return status;
+	*status = ydb_subscript_next_s(varname, order_subs_used, order_subsarray, &order_subsarray[order_subs_used - 1]);
+	return (is_array && (YDB_OK == *status));
 }
 
 /*
@@ -877,7 +872,7 @@ STATICFNDEF boolean_t yed_integer_value(ydb_buffer_t buff, long long *value)
 		return FALSE;
 	buff.buf_addr[buff.len_used] = YED_NUL;
 	errno = 0;
-	*value = strtoll(buff.buf_addr, NULL, 10);
+	*value = STRTOLL(buff.buf_addr, NULL, 10);
 	return (ERANGE != errno);
 }
 
@@ -1045,7 +1040,7 @@ STATICFNDEF void yed_shorten_reals(char *json)
  * An empty JSON object or one whose keys are exactly 0 through n - 1 has a NUL prefix to disambiguate it from the
  * string "{}" when stored in M arrays. See note at yed_decode_constant() in ydb_decode_s.c.
  */
-STATICFNDEF boolean_t yed_is_object(ydb_buffer_t buff)
+STATICFNDEF inline boolean_t yed_is_object(ydb_buffer_t buff)
 {
 	if (STR_LIT_LEN(YED_JSON_OBJECT) != buff.len_used)
 		return FALSE;
@@ -1058,7 +1053,7 @@ STATICFNDEF boolean_t yed_is_object(ydb_buffer_t buff)
  * An empty JSON array has a NUL prefix to disambiguate it from the string "[]" when stored in M arrays. See note at
  * yed_decode_constant() in ydb_decode_s.c.
  */
-STATICFNDEF boolean_t yed_is_array(ydb_buffer_t buff)
+STATICFNDEF inline boolean_t yed_is_array(ydb_buffer_t buff)
 {
 	if (STR_LIT_LEN(YED_JSON_ARRAY) != buff.len_used)
 		return FALSE;
@@ -1068,23 +1063,10 @@ STATICFNDEF boolean_t yed_is_array(ydb_buffer_t buff)
 }
 
 /*
- * The JSON false type has a NUL prefix to disambiguate it from the string "false" when stored in M arrays. See note at
- * yed_decode_constant() in ydb_decode_s.c.
- */
-inline boolean_t yed_is_false(ydb_buffer_t buff)
-{
-	if (STR_LIT_LEN(YED_JSON_FALSE) != buff.len_used)
-		return FALSE;
-	if (0 != MEMCMP_LIT(buff.buf_addr, YED_JSON_FALSE))
-		return FALSE;
-	return TRUE;
-}
-
-/*
  * The JSON true type has a NUL prefix to disambiguate it from the string "true" when stored in M arrays. See note at
  * yed_decode_constant() in ydb_decode_s.c.
  */
-inline boolean_t yed_is_true(ydb_buffer_t buff)
+STATICFNDEF inline boolean_t yed_is_true(ydb_buffer_t buff)
 {
 	if (STR_LIT_LEN(YED_JSON_TRUE) != buff.len_used)
 		return FALSE;
@@ -1094,10 +1076,23 @@ inline boolean_t yed_is_true(ydb_buffer_t buff)
 }
 
 /*
+ * The JSON false type has a NUL prefix to disambiguate it from the string "false" when stored in M arrays. See note at
+ * yed_decode_constant() in ydb_decode_s.c.
+ */
+STATICFNDEF inline boolean_t yed_is_false(ydb_buffer_t buff)
+{
+	if (STR_LIT_LEN(YED_JSON_FALSE) != buff.len_used)
+		return FALSE;
+	if (0 != MEMCMP_LIT(buff.buf_addr, YED_JSON_FALSE))
+		return FALSE;
+	return TRUE;
+}
+
+/*
  * The JSON null type has a NUL prefix to disambiguate it from the string "null" when stored in M arrays. See note at
  * yed_decode_constant() in ydb_decode_s.c.
  */
-inline boolean_t yed_is_null(ydb_buffer_t buff)
+STATICFNDEF inline boolean_t yed_is_null(ydb_buffer_t buff)
 {
 	if (STR_LIT_LEN(YED_JSON_NULL) != buff.len_used)
 		return FALSE;
@@ -1106,7 +1101,7 @@ inline boolean_t yed_is_null(ydb_buffer_t buff)
 	return TRUE;
 }
 
-inline boolean_t yed_is_descendant_of(int subs_used, const ydb_buffer_t *subsarray,
+STATICFNDEF inline boolean_t yed_is_descendant_of(int subs_used, const ydb_buffer_t *subsarray,
 		int next_subs_used, ydb_buffer_t *next_subsarray)
 {
 	if (subs_used > next_subs_used)
@@ -1123,7 +1118,7 @@ inline boolean_t yed_is_descendant_of(int subs_used, const ydb_buffer_t *subsarr
 	return TRUE;
 }
 
-inline boolean_t yed_same_node_next(int cur_subs_used, const ydb_buffer_t *cur_subsarray,
+STATICFNDEF inline boolean_t yed_same_node_next(int cur_subs_used, const ydb_buffer_t *cur_subsarray,
 		int next_subs_used, ydb_buffer_t *next_subsarray)
 {
 	if (cur_subs_used != next_subs_used)

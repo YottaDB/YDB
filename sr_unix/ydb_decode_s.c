@@ -27,11 +27,8 @@ GBLREF	volatile int4		outofband;
 GBLREF	int			zydecode_args;
 GBLREF	zydecode_glvn_ptr	dglvnp;
 
-/* Jansson function pointers */
-GBLDEF	json_t		*(*yed_decode_json)(const char *, size_t, size_t, json_error_t *),
-			*(*yed_obj_next_value)(void *),
-			*(*yed_get_arr_value)(const json_t *, size_t),
-			*(*yed_new_object)(void),
+/* Jansson function pointers, set by yed_dl_load(), that ydb_encode_s.c also uses */
+GBLDEF	json_t		*(*yed_new_object)(void),
 			*(*yed_new_array)(void),
 			*(*yed_new_string)(const char *, size_t),
 			*(*yed_new_integer)(long long),
@@ -39,21 +36,41 @@ GBLDEF	json_t		*(*yed_decode_json)(const char *, size_t, size_t, json_error_t *)
 			*(*yed_new_true)(void),
 			*(*yed_new_false)(void),
 			*(*yed_new_null)(void);
-GBLDEF	void		*(*yed_get_obj_iter)(json_t *),
-			*(*yed_obj_iter_next)(json_t *, void *),
-			(*yed_object_delete)(json_t *);
-GBLDEF	const char	*(*yed_obj_next_key)(void *),
-			*(*yed_get_string_value)(const json_t *);
-GBLDEF	size_t		(*yed_get_arr_size)(const json_t *),
-			(*yed_get_obj_size)(const json_t *);
 GBLDEF	char		*(*yed_encode_json)(const json_t *, size_t);
-GBLDEF	long long	(*yed_get_int_value)(const json_t *);
-GBLDEF	double		(*yed_get_real_value)(const json_t *);
 GBLDEF	int		(*yed_set_object)(json_t *, const char *, json_t *),
 			(*yed_set_array)(json_t *, json_t *);
 
+/* Jansson function pointers, set by yed_dl_load(), that only this file uses */
+STATICDEF	json_t		*(*yed_decode_json)(const char *, size_t, size_t, json_error_t *),
+				*(*yed_obj_next_value)(void *),
+				*(*yed_get_arr_value)(const json_t *, size_t);
+STATICDEF	void		*(*yed_get_obj_iter)(json_t *),
+				*(*yed_obj_iter_next)(json_t *, void *),
+				(*yed_object_delete)(json_t *);
+STATICDEF	const char	*(*yed_obj_next_key)(void *),
+				*(*yed_get_string_value)(const json_t *);
+STATICDEF	size_t		(*yed_get_arr_size)(const json_t *),
+				(*yed_get_obj_size)(const json_t *);
+STATICDEF	long long	(*yed_get_int_value)(const json_t *);
+STATICDEF	double		(*yed_get_real_value)(const json_t *);
+
 STATICDEF	ydb_var_types	decode_type;
 STATICDEF	locale_t	yed_c_locale = (locale_t)0;	/* The C locale; see yed_dl_load() */
+
+STATICFNDCL	boolean_t	yed_is_array_like(json_t *jansson_object);
+STATICFNDCL	int		yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
+					json_t *jansson_object);
+STATICFNDCL	int		yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
+					json_t *jansson_object);
+STATICFNDCL	int		yed_decode_string(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
+					json_t *jansson_object);
+STATICFNDCL	int		yed_decode_integer(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
+					json_t *jansson_object);
+STATICFNDCL	int		yed_decode_real(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
+					json_t *jansson_object);
+STATICFNDCL	int		yed_decode_constant(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
+					json_type type);
+STATICFNDCL	void		yed_canonical_number(ydb_buffer_t *buff);
 
 /*
  * Routine to decode a formatted string in to a local or global
@@ -77,7 +94,7 @@ int ydb_decode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 	boolean_t	error_encountered;
 	json_t		*jansson_object = NULL;
 	json_error_t	jansson_error;
-	int		decode_svn_index, json_type, i, key_size, status;
+	int		decode_svn_index, i, key_size, status;
 	char		*curpool = NULL;
 	DCL_THREADGBL_ACCESS;
 
@@ -151,9 +168,8 @@ int ydb_decode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 			memcpy(cur_subsarray[i].buf_addr, subsarray[i].buf_addr, cur_subsarray[i].len_used);
 		}
 	}
-	json_type = jansson_object->type;
 	/* Jansson only allows an object or an array as the enclosing data type by default */
-	if (JSON_ARRAY == json_type)	/* array */
+	if (JSON_ARRAY == jansson_object->type)	/* array */
 		status = yed_decode_array(varname, subs_used, cur_subsarray, jansson_object);
 	else	/* object */
 		status = yed_decode_object(varname, subs_used, cur_subsarray, jansson_object);
@@ -177,7 +193,7 @@ int ydb_decode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
  * scalar below the top, as nothing else shows it was there. At the top, where ydb_encode_s() always writes an object or
  * array, it writes a scalar as the "" key, so the object comes back as it was.
  */
-boolean_t yed_is_array_like(json_t *jansson_object)
+STATICFNDEF boolean_t yed_is_array_like(json_t *jansson_object)
 {
 	void		*iterator;
 	const char	*key;
@@ -205,7 +221,7 @@ boolean_t yed_is_array_like(json_t *jansson_object)
 	return TRUE;
 }
 
-int yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object)
+STATICFNDEF int yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object)
 {
 	void		*iterator;
 	json_t		*value;
@@ -291,7 +307,7 @@ int yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *
 	return status;
 }
 
-int yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object)
+STATICFNDEF int yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object)
 {
 	json_t	*value;
 	int	cur_subs_used, len, status = YDB_OK;
@@ -346,11 +362,11 @@ int yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *s
 			case JSON_REAL:		/* real */
 				status = yed_decode_real(varname, cur_subs_used, subsarray, value);
 				break;
-			case JSON_FALSE:	/* false */
-				status = yed_decode_constant(varname, cur_subs_used, subsarray, JSON_FALSE);
-				break;
 			case JSON_TRUE:		/* true */
 				status = yed_decode_constant(varname, cur_subs_used, subsarray, JSON_TRUE);
+				break;
+			case JSON_FALSE:	/* false */
+				status = yed_decode_constant(varname, cur_subs_used, subsarray, JSON_FALSE);
 				break;
 			default:		/* null */
 				status = yed_decode_constant(varname, cur_subs_used, subsarray, JSON_NULL);
@@ -361,14 +377,14 @@ int yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *s
 	return status;
 }
 
-int yed_decode_string(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object)
+STATICFNDEF int yed_decode_string(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object)
 {
 	const char	*value;
 	ydb_buffer_t	value_buffer = {0};
 	boolean_t	prefix = FALSE;
-	char		done;
-	int		status, record_size;
+	int		record_size;
 	size_t		value_len;
+	char		number[MAX_NUM_SIZE];
 
 	value = yed_get_string_value(jansson_object);
 	assert(NULL != value);	/* This function should only be called if jansson_object was previously confirmed to be a string */
@@ -392,17 +408,17 @@ int yed_decode_string(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *
 			LEN_AND_LIT("Size for string value is > max string size in JSON input"),
 			LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_DECODE)));
 	if (prefix)
-	{
-		value_buffer.len_alloc++;	/* Add 1 for the NUL character that will be prepended */
-		value_buffer.len_used++;	/* Add 1 for the NUL character that will be prepended */
-		value_buffer.buf_addr = system_malloc(value_buffer.len_alloc);
-		value_buffer.buf_addr[0] = YED_NUL;	/* Prepend a NUL to encode JSON strings that match canonical numbers */
-		memcpy(&value_buffer.buf_addr[1], value, value_len);
+	{	/* Prepend a NUL to encode a JSON string that matches a canonical number. A canonical number has fewer
+		 * than MAX_NUM_SIZE characters, the space n2s() reserves for one, so it fits in number after the NUL.
+		 */
+		assert(value_len < SIZEOF(number));
+		number[0] = YED_NUL;
+		memcpy(&number[1], value, value_len);
+		value_buffer.len_used++;
+		value_buffer.len_alloc = SIZEOF(number);
+		value_buffer.buf_addr = number;
 	}
-	status = ydb_set_s(varname, subs_used, subsarray, &value_buffer);
-	if (prefix)
-		system_free(value_buffer.buf_addr);
-	return status;
+	return ydb_set_s(varname, subs_used, subsarray, &value_buffer);
 }
 
 /*
@@ -428,7 +444,7 @@ STATICFNDEF void yed_canonical_number(ydb_buffer_t *buff)
 	buff->len_used = numberp->str.len;
 }
 
-int yed_decode_integer(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object)
+STATICFNDEF int yed_decode_integer(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object)
 {
 	long long	value;
 	ydb_buffer_t	value_buffer;
@@ -452,7 +468,7 @@ int yed_decode_integer(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t 
 	return ydb_set_s(varname, subs_used, subsarray, &value_buffer);
 }
 
-int yed_decode_real(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object)
+STATICFNDEF int yed_decode_real(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object)
 {
 	double		value;
 	ydb_buffer_t	value_buffer;
@@ -550,7 +566,7 @@ double yed_strtod(const char *str)
  *
  *	type is JSON_OBJECT, JSON_ARRAY, JSON_TRUE, JSON_FALSE, or JSON_NULL
  */
-int yed_decode_constant(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_type type)
+STATICFNDEF int yed_decode_constant(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_type type)
 {
 	ydb_buffer_t	value_buffer;
 
@@ -566,15 +582,15 @@ int yed_decode_constant(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t
 			value_buffer.len_used = STR_LIT_LEN(YED_JSON_ARRAY);
 			value_buffer.buf_addr = YED_JSON_ARRAY;
 			break;
-		case JSON_FALSE:
-			value_buffer.len_alloc = SIZEOF(YED_JSON_FALSE);
-			value_buffer.len_used = STR_LIT_LEN(YED_JSON_FALSE);
-			value_buffer.buf_addr = YED_JSON_FALSE;
-			break;
 		case JSON_TRUE:
 			value_buffer.len_alloc = SIZEOF(YED_JSON_TRUE);
 			value_buffer.len_used = STR_LIT_LEN(YED_JSON_TRUE);
 			value_buffer.buf_addr = YED_JSON_TRUE;
+			break;
+		case JSON_FALSE:
+			value_buffer.len_alloc = SIZEOF(YED_JSON_FALSE);
+			value_buffer.len_used = STR_LIT_LEN(YED_JSON_FALSE);
+			value_buffer.buf_addr = YED_JSON_FALSE;
 			break;
 		default:
 			assert(JSON_NULL == type);
