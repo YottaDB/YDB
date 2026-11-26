@@ -150,6 +150,12 @@ void	op_trollback(int rb_levels)		/* rb_levels -> # of transaction levels by whi
 		tp_clean_up(TP_ROLLBACK);
 		/* Note down whether this is an implicit TP transaction (see similar code in "op_tcommit.c") */
 		implicit_tp = tp_pointer->implicit_tstart && !tp_pointer->ydb_tp_s_tstart;
+		/* Leave the final retry before releasing crit below, as code that runs after that (e.g. "mlk_unlock" called
+		 * by "tp_unwind" for a LOCK done in this transaction) treats CDB_STAGNATE <= t_tries in TP as holding crit.
+		 * A transaction that is not restartable can still be in the final retry here, as a TRESTNOT error leaves it
+		 * there with $TRESTART at 0, which keeps "tpnotacid_check" from leaving the final retry.
+		 */
+		t_tries = 0;
 		for (tr = tp_reg_list;  NULL != tr;  tr = tr->fPtr)
 		{
 			curreg = tr->reg;
@@ -207,7 +213,7 @@ void	op_trollback(int rb_levels)		/* rb_levels -> # of transaction levels by whi
 
 		/* Commit has been rolled back. Reset TP related global variables (just like is done in "op_tcommit.c"). */
 		dollar_trestart = 0;
-		t_tries = 0;
+		assert(0 == t_tries);
 
 		if (!reg_reset)
 			RESTORE_GV_CUR_REGION;
