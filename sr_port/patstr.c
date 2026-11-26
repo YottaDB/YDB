@@ -158,7 +158,7 @@ static inline void free_alts(alternation *init_altp)
 int patstr(mstr *instr, ptstr *obj, unsigned char **relay)
 {
 	alternation	*cur_alt = NULL, init_alt;
-	boolean_t	dfa, dfa_fixed_len = FALSE, done, fixed_len, infinite, last_infinite,
+	boolean_t	dfa, dfa_fixed_len = FALSE, done, fixed_len, infinite, last_infinite, meta_c_full,
 			prev_fixed_len, split_atom, start_dfa = FALSE;
 	boolean_t	topseen = FALSE;/* If TRUE it means we found inchar to be == in_top and so did NOT scan the NEXT
 					 * byte in inchar (to be stored in curchar). Therefore from this point onwards,
@@ -773,6 +773,7 @@ int patstr(mstr *instr, ptstr *obj, unsigned char **relay)
 				}
 				curr_min_dfa = min_dfa;
 				curr_leaf_num = leaf_num;
+				meta_c_full = FALSE;
 				if (atom_map >= MAX_PATTERN_ATOMS)
 				{
 					free_alts(&init_alt);
@@ -810,7 +811,20 @@ int patstr(mstr *instr, ptstr *obj, unsigned char **relay)
 								leafcnt++)
 								;
 							if (leafcnt == expand.num_e[bitpos] + exp_temp[bitpos])
+							{
+								if (ARRAYSIZE(expand.meta_c[0]) <= leafcnt)
+								{	/* The DFA tables have no room for another character of this
+									 * class. End the DFA before this atom (see the MAX_SYM check
+									 * below). Leaves after curr_leaf_num are discarded then.
+									 * This check is done here, before the write to meta_c
+									 * below, and not with the MAX_SYM check below, as
+									 * sym_num is computed only after this loop.
+									 */
+									meta_c_full = TRUE;
+									break;
+								}
 								exp_temp[bitpos]++;
+							}
 							expand.meta_c[bitpos][leafcnt] = symbol;
 							if (!infinite)
 							{
@@ -820,6 +834,9 @@ int patstr(mstr *instr, ptstr *obj, unsigned char **relay)
 							} else
 								leaves.letter[leaf_num][charpos] = symbol;
 						}
+						/* The DFA ends before this atom, so the rest of the atom is not needed */
+						if (meta_c_full)
+							break;
 						if (infinite)
 						{
 							leaves.letter[leaf_num][charpos] = -1;
@@ -829,7 +846,7 @@ int patstr(mstr *instr, ptstr *obj, unsigned char **relay)
 					last_leaf_mask = PATM_STRLIT;
 					last_infinite = infinite;
 					sym_num = 0;
-					for (leafcnt = 0; leafcnt < leaf_num; leafcnt++)
+					for (leafcnt = 0; !meta_c_full && (leafcnt < leaf_num); leafcnt++)
 					{
 						for (charpos = 0; leaves.letter[leafcnt][charpos] >= 0; charpos++)
 						{
@@ -902,7 +919,7 @@ int patstr(mstr *instr, ptstr *obj, unsigned char **relay)
 						leaf_num++;
 					}
 				}
-				if (sym_num >= MAX_SYM - 1)
+				if (meta_c_full || (sym_num >= MAX_SYM - 1))
 				{
 					leaf_num = curr_leaf_num;
 					min_dfa = curr_min_dfa;
