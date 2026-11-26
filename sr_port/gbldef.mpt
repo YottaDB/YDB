@@ -3,6 +3,9 @@
 ; Copyright (c) 2001-2023 Fidelity National Information		;
 ; Services, Inc. and/or its subsidiaries. All rights reserved.	;
 ;								;
+; Copyright (c) 2026 YottaDB LLC and/or its subsidiaries.	;
+; All rights reserved.						;
+;								;
 ;	This source code contains the intellectual property	;
 ;	of its copyright holder(s), and is made available	;
 ;	under a license.  If you do not know the terms of	;
@@ -11,9 +14,15 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 %gbldef	; ; ;Global Collation Control
 	;
+	; Each of the three entry points below ("kill", "set" and "get") sets $ETRAP to go to the "error" label at the
+	; M stack level of the entry point. So an error in a subroutine or extrinsic function that an entry point calls
+	; (e.g. "getblkidlen" or %PEEKBYNAME) ends the entry point with a return value of 0. A $ETRAP of just "goto error"
+	; would instead run the "quit 0" of the "error" label at the M stack level where the error happened. That would
+	; make "getblkidlen" return 0 as the length of a block number to "set", which would then write a directory tree
+	; record with no root block number in it (i.e. damage the database).
 kill(gname)
 	new $ETRAP,blkidlen
-	set $ETRAP="goto error"
+	set $ETRAP="zgoto "_$zlevel_":error^"_$text(+0)
 	if $TLEVEL zmessage 150383202	; TPNOSUPPORT error
 	if '$$edit(.gname) quit 0
 	if $zfind($view("REGION",gname),",") zmessage 150383194:gname	; ISSPANGBL
@@ -28,7 +37,7 @@ kill(gname)
 	;
 set(gname,nct,act)
 	new $ETRAP,blkidlen,ver
-	set $ETRAP="goto error"
+	set $ETRAP="zgoto "_$zlevel_":error^"_$text(+0)
 	if $TLEVEL zmessage 150383202	; TPNOSUPPORT error
 	if '$$edit(.gname) q 0
 	if $zfind($view("REGION",gname),",") zmessage 150383194:gname	; ISSPANGBL error
@@ -47,7 +56,7 @@ set(gname,nct,act)
 	;
 get(gname,reg)
 	new t,tl,$ETRAP,nct,act,ver,ret,dir,dl,error,label,blkidend
-	set $ETRAP="goto error"
+	set $ETRAP="zgoto "_$zlevel_":error^"_$text(+0)
 	if '$$edit(.gname) quit 0
 	set:$get(reg)="" reg=$piece($view("REGION",gname),",",1)
 	set label=$extract($$^%PEEKBYNAME("sgmnt_data.label",reg),1,11)

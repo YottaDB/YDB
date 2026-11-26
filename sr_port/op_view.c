@@ -39,6 +39,7 @@
 #include "filestruct.h"
 #include "cmd_qlf.h"
 #include "collseq.h"
+#include "spec_type.h"
 #include "error.h"
 #include "iosp.h"
 #include "jnl.h"
@@ -182,7 +183,7 @@ void	op_view(int numarg, mval *keyword, ...)
 	gv_namehead		*gvnh;
 	hash_table_mname	*table;
 	ht_ent_mname		*tabent, *table_base_orig, *topent;
-	int			acnt, clrlen, lcnt, lct, icnt, msk, ncol, nct, size, status, table_size_orig;
+	int			acnt, blk_id_sz, clrlen, lcnt, lct, icnt, msk, ncol, nct, size, status, table_size_orig;
 	int4			testvalue, tmpzdefbufsiz;
 	jnl_buffer_ptr_t	jb;
 	lv_blk			*lvbp;
@@ -553,6 +554,19 @@ void	op_view(int numarg, mval *keyword, ...)
 			assert(INVALID_GV_TARGET == reset_gv_target);
 			reset_gv_target = gv_target;
 			gv_target = cs_addrs->dir_tree;		/* Trick the put program into using the directory tree */
+			/* The value becomes the whole directory tree record of the global, which is a root block number,
+			 * optionally followed by a collation record. A value of any other length would make later accesses
+			 * read the root block number from the wrong bytes, i.e. damage the database. So reject it. The size
+			 * of a root block number is that of the directory tree leaf block that has (or would have) the record
+			 * of the global, which the get below finds.
+			 */
+			op_fngvget(&outval);
+			blk_id_sz = SIZEOF_BLK_ID(IS_64_BLK_ID(gv_target->hist.h[0].buffaddr));
+			if ((blk_id_sz != TREF(view_ydirt_str_len)) && ((blk_id_sz + COLL_SPEC_LEN) != TREF(view_ydirt_str_len)))
+			{
+				RESET_GV_TARGET(DO_GVT_GVKEY_CHECK);
+				RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(3) ERR_YDIRTSZ, 1, TREF(view_ydirt_str_len));
+			}
 			outval.mvtype = MV_STR;
 			outval.str.len = TREF(view_ydirt_str_len);
 			outval.str.addr = (char *)TREF(view_ydirt_str);
