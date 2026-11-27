@@ -276,7 +276,7 @@ void iott_use(io_desc *iod, mval *pp)
 					DEF_EXCEPTION(pp, p_offset, iod);
 					break;
 				case iop_filter:
-					len = *(pp->str.addr + p_offset);
+					len = (unsigned char)*(pp->str.addr + p_offset);
 					ttab = pp->str.addr + p_offset + 1;
 					if ((fil_type = namelook(filter_index, filter_names, ttab, len)) < 0)
 					{

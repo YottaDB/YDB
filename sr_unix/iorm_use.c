@@ -97,10 +97,6 @@
 	((NEW_KEY.len != RM_PTR->DIRECTION ## _key.len)							\
 		|| (0 != memcmp(NEW_KEY.addr, RM_PTR->DIRECTION ## _key.addr, NEW_KEY.len)))
 
-#define GET_LEN_AND_ADDR(ADDR, LEN)									\
-	LEN = (int)(*(pp->str.addr + p_offset));							\
-	ADDR = (char *)(pp->str.addr + p_offset + 1);
-
 /* Obtain the key and IV from the KEY field, which is expected to be in the format <key><space><iv>, where iv is optional. */
 #define GET_KEY_AND_IV(DIRECTION)									\
 {													\

@@ -164,7 +164,7 @@ void	iosocket_use(io_desc *iod, mval *pp)
 				break;
 			case iop_filter:
 				n_specified_dev++;
-				len = *(pp->str.addr + p_offset);
+				len = (unsigned char)*(pp->str.addr + p_offset);
 				tab = pp->str.addr + p_offset + 1;
 				if ((fil_type = namelook(filter_index, filter_names, tab, len)) < 0)
 				{

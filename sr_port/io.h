@@ -407,7 +407,7 @@ LITREF unsigned char ebcdic_spaces_block[];
 #define GET_ADDR_AND_LEN(ADDR, LEN)												\
 {																\
 	ADDR = (char *)(pp->str.addr + p_offset + 1);										\
-	LEN = (int)(*(pp->str.addr + p_offset));										\
+	LEN = (int)(unsigned char)(*(pp->str.addr + p_offset));									\
 }
 
 /* Set the UTF-16 variant IFF not already set. Use the UTF16 variant to set the new CHSET (for SOCKET devices) */
