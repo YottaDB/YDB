@@ -126,6 +126,14 @@ void outofband_action(boolean_t lnfetch_or_start)
 					outofband_clear();
 				break;
 			case defer_error:
+				/* async_action() moves the event from pending to active before calling us, so the event
+				 * is already active then and the check below changes nothing. The simpleAPI functions
+				 * (e.g. ydb_encode_s() for ZYENCODE) call us directly while the event is still pending,
+				 * so make it active here, as async_action() would, so that xfer_reset_if_setter() resets
+				 * the xfer table.
+				 */
+				if (pending == TAREF1(save_xfer_root, defer_error).event_state)
+					TAREF1(save_xfer_root, defer_error).event_state = active;
 				ours = xfer_reset_if_setter(defer_error);
 				assert(ours);
 				PRO_ONLY(UNUSED(ours));

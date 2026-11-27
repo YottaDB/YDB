@@ -37,6 +37,8 @@
 	char			*zs1, *zs2, *zs3, *zs4, zstatus[YDB_MAX_ERRORMSG + 160], error_str[YDB_MAX_ERRORMSG];		\
 																\
 	GBLREF	unsigned char	t_fail_hist[CDB_MAX_TRIES];									\
+	GBLREF	size_t		gtmMallocErrorSize;										\
+	GBLREF	unsigned char	*gtmMallocErrorCallerid;									\
 																\
 	/* YDB_MAX_ERRORMSG is not quite large enough for YDB_ERR_GVSUBOFLOW */							\
 	ydb_zstatus(zstatus, YDB_MAX_ERRORMSG + 160);										\
@@ -146,6 +148,10 @@
 				break;												\
 			*zs2 = *zs4 = '\0';	/* turn substring pointers in to C strings */					\
 			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(8) ERRCODE, 0, -STATUS, 4, LEN_AND_STR(zs1), LEN_AND_STR(zs3));	\
+			break;													\
+		case YDB_ERR_MALLOCCRIT:											\
+			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERRCODE, 0, -STATUS, 2,					\
+				gtmMallocErrorSize, gtmMallocErrorCallerid);							\
 			break;													\
 		default:													\
 			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(3) ERRCODE, 0, -STATUS);						\
