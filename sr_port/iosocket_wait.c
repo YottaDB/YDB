@@ -553,13 +553,10 @@ boolean_t iosocket_wait(io_desc *iod, uint8 nsec_timeout, mval *whatop, mval *ha
 				len += len1;
 			}
 			assert(0 != len);
-			iod->dollar.key[len++] = '|';
-			memcpy(&iod->dollar.key[len], socketptr->handle, socketptr->handle_len);
-			len += socketptr->handle_len;
-			iod->dollar.key[len++] = '|';
+			APPEND_DKEY('|', iod->dollar.key, len, socketptr->handle, socketptr->handle_len);
 			if (NULL != socketptr->remote.saddr_ip)
 			{
-				strncpy(&iod->dollar.key[len], socketptr->remote.saddr_ip, DD_BUFLEN - 1 - len);
+				charptr = socketptr->remote.saddr_ip;
 			} else
 			{
 				assertpro(socket_local == socketptr->protocol);
@@ -569,8 +566,8 @@ boolean_t iosocket_wait(io_desc *iod, uint8 nsec_timeout, mval *whatop, mval *ha
 					charptr = ((struct sockaddr_un *)(socketptr->remote.sa))->sun_path;
 				else
 					charptr = (char *)"";
-				strncpy(&dsocketptr->iod->dollar.key[len], charptr, DD_BUFLEN - len - 1);
 			}
+			APPEND_DKEY('|', iod->dollar.key, len, charptr, STRLEN(charptr));
 			iod->dollar.key[DD_BUFLEN - 1] = '\0';
 		}
 		break;

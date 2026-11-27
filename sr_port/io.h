@@ -744,4 +744,19 @@ MBSTART {										\
 		io_curr_device.out = io_std_device.out;					\
 } MBEND
 
+/* Append separator SEP (if not '\0') and then SRCLEN bytes of SRC to the $KEY or $DEVICE buffer BUFFER at offset OFFSET,
+ * truncating so that the result and a terminating null fit in BUFFER. OFFSET is updated and BUFFER[OFFSET] is set to '\0'.
+ */
+#define APPEND_DKEY(SEP, BUFFER, OFFSET, SRC, SRCLEN)				\
+MBSTART {									\
+	size_t	lsrclen;							\
+										\
+	if (('\0' != SEP) && ((SIZEOF(BUFFER) - 2) > OFFSET))			\
+		BUFFER[OFFSET++] = SEP;						\
+	lsrclen = MIN(SRCLEN, (SIZEOF(BUFFER) - 1 - OFFSET));			\
+	memcpy(&BUFFER[OFFSET], SRC, lsrclen);					\
+	OFFSET += lsrclen;							\
+	BUFFER[OFFSET] = '\0';							\
+} MBEND
+
 #endif /* IO_H */
