@@ -123,6 +123,8 @@ LITREF	char			alphanumeric_table[];
 LITREF	int			alphanumeric_table_len;
 
 STATICDEF int4			gtm_trigger_comp_prev_run_time;
+STATICDEF char			*gtm_trigger_complink_srcname;	/* Temporary trigger source file, NULL if none */
+STATICDEF char			*gtm_trigger_complink_objname;	/* Object file compiled from it, NULL if none */
 
 error_def(ERR_ASSERT);
 error_def(ERR_FILENOTFND);
@@ -217,10 +219,32 @@ STATICFNDEF int gtm_trigger_invoke(void);
  *   necessary.
  */
 
+/* Remove the temporary source and object files that "gtm_trigger_complink" created, if any. Not every error that
+ * unwinds "gtm_trigger_complink" after the files exist comes from its own error checks. The link ("op_zlink"), a
+ * PUSH_MV_STENT (STACKCRIT) or any other routine that it calls can issue one, and no code of "gtm_trigger_complink"
+ * runs then. So the condition handler ("gtm_trigger_complink_ch") removes the files, using the names that
+ * "gtm_trigger_complink" records, and the error checks in "gtm_trigger_complink" itself only close the file
+ * descriptor.
+ */
+STATICFNDEF void gtm_trigger_complink_unlink(void)
+{
+	if (NULL != gtm_trigger_complink_objname)
+	{
+		(void)UNLINK(gtm_trigger_complink_objname);	/* Need not exist yet, so ignore errors */
+		gtm_trigger_complink_objname = NULL;
+	}
+	if (NULL != gtm_trigger_complink_srcname)
+	{
+		(void)UNLINK(gtm_trigger_complink_srcname);
+		gtm_trigger_complink_srcname = NULL;
+	}
+}
+
 CONDITION_HANDLER(gtm_trigger_complink_ch)
 {	/* Condition handler for trigger compilation and link - be noisy but don't error out. Note that compilations do
 	 * have their own handler but other errors are still possible. The primary use of this handler is (1) to remove
-	 * the mv_stent we created and (2) most importantly to turn off the trigger_compile_and_link flag.
+	 * the mv_stent we created, (2) most importantly to turn off the trigger_compile_and_link flag and (3) to remove
+	 * the temporary source and object files of the trigger.
 	 */
 	START_CH(TRUE);
 	TREF(trigger_compile_and_link) = FALSE;
@@ -232,8 +256,10 @@ CONDITION_HANDLER(gtm_trigger_complink_ch)
 		POP_MV_STENT();
 	}
 	if (DUMPABLE)
-		/* Treat fatal errors thusly for a ch that may give better diagnostics */
+	{	/* Treat fatal errors thusly for a ch that may give better diagnostics */
+		gtm_trigger_complink_unlink();
 		NEXTCH;
+	}
 	if (ERR_TRIGCOMPFAIL != SIGNAL)
 	{
 		/* Echo error message if not general trigger compile failure message (which gtm_trigger outputs anyway */
@@ -243,6 +269,7 @@ CONDITION_HANDLER(gtm_trigger_complink_ch)
 	{	/* Just keep going for non-error issues */
 		CONTINUE;
 	}
+	gtm_trigger_complink_unlink();
 	UNWIND(NULL, NULL);
 }
 
@@ -321,6 +348,8 @@ int gtm_trigger_complink(gv_trigger_t *trigdsc, boolean_t dolink)
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
+	/* The names point to this frame, so clear any left from a previous call before the handler can use them */
+	gtm_trigger_complink_srcname = gtm_trigger_complink_objname = NULL;
 	DBGTRIGR_ONLY(memcpy(rtnname, trigdsc->rtn_desc.rt_name.addr, trigdsc->rtn_desc.rt_name.len));
 	DBGTRIGR_ONLY(rtnname[trigdsc->rtn_desc.rt_name.len] = 0);
 	DBGTRIGR((stderr, "gtm_trigger_complink: (Re)compiling trigger %s\n", rtnname));
@@ -392,13 +421,13 @@ int gtm_trigger_complink(gv_trigger_t *trigdsc, boolean_t dolink)
 			LEN_AND_STR(error_desc));
 	}
 	assert(0 < rtnfd);	/* Verify file descriptor */
+	gtm_trigger_complink_srcname = rtnname;	/* From now on, an error removes the file (see "gtm_trigger_complink_ch") */
 #	ifdef GEN_TRIGCOMPFAIL_ERROR
 	{	/* Used ONLY to generate an error in a trigger compile by adding some junk in a previous line */
 		DOWRITERC(rtnfd, ERROR_CAUSING_JUNK, strlen(ERROR_CAUSING_JUNK), rc); /* BYPASSOK */
 		if (0 != rc)
 		{
-			urc = UNLINK(rtnname);
-			assert(0 == urc);
+			CLOSEFILE(rtnfd, urc);
 			RTS_ERROR_CSA_ABT(cs_addrs, VARLSTCNT(8) ERR_SYSCALL, 5, RTS_ERROR_LITERAL("write()"), CALLFROM, rc);
 		}
 	}
@@ -406,8 +435,7 @@ int gtm_trigger_complink(gv_trigger_t *trigdsc, boolean_t dolink)
 	DOWRITERC(rtnfd, trigdsc->xecute_str.str.addr, trigdsc->xecute_str.str.len, rc);
 	if (0 != rc)
 	{
-		urc = UNLINK(rtnname);
-		assert(0 == urc);
+		CLOSEFILE(rtnfd, urc);	/* Report the write() error and not any close() error */
 		PRO_ONLY(UNUSED(urc));
 		RTS_ERROR_CSA_ABT(cs_addrs, VARLSTCNT(8) ERR_SYSCALL, 5, RTS_ERROR_LITERAL("write()"), CALLFROM, rc);
 	}
@@ -416,20 +444,14 @@ int gtm_trigger_complink(gv_trigger_t *trigdsc, boolean_t dolink)
 		DOWRITERC(rtnfd, NEWLINE, strlen(NEWLINE), rc);			/* BYPASSOK */
 		if (0 != rc)
 		{
-			urc = UNLINK(rtnname);
-			assert(0 == urc);
+			CLOSEFILE(rtnfd, urc);
 			PRO_ONLY(UNUSED(urc));
 			RTS_ERROR_CSA_ABT(cs_addrs, VARLSTCNT(8) ERR_SYSCALL, 5, RTS_ERROR_LITERAL("write()"), CALLFROM, rc);
 		}
 	}
 	CLOSEFILE(rtnfd, rc);
 	if (0 != rc)
-	{
-		urc = UNLINK(rtnname);
-		assert(0 == urc);
-		PRO_ONLY(UNUSED(urc));
 		RTS_ERROR_CSA_ABT(cs_addrs, VARLSTCNT(8) ERR_SYSCALL, 5, RTS_ERROR_LITERAL("close()"), CALLFROM, rc);
-	}
 	assert(MAX_MIDENT_LEN > trigdsc->rtn_desc.rt_name.len);
 	zcomp_parms_ptr = zcomp_parms;
 	zcomp_parms_top = zcomp_parms + SIZEOF(zcomp_parms);
@@ -441,14 +463,12 @@ int gtm_trigger_complink(gv_trigger_t *trigdsc, boolean_t dolink)
 	len = INTCAST(zcomp_parms_ptr - zcomp_parms);
 	/* Copy the rtnname to become object name while appending the null terminated OBJ file ext string */
 	lenobjname = SNPRINTF(objname, GTM_PATH_MAX, "%s" OBJECT_FTYPE, rtnname);
+	gtm_trigger_complink_objname = objname;
 	/* Append the remaining parameters to the compile string */
 	len += SNPRINTF(zcomp_parms_ptr, zcomp_parms_top - zcomp_parms_ptr,
 				" -OBJECT=%s -EMBED_SOURCE %s", objname, rtnname);
 	if (SIZEOF(zcomp_parms) <= len)	/* overflow */
 	{
-		urc = UNLINK(rtnname);
-		assert(0 == urc);
-		PRO_ONLY(UNUSED(urc));
 		assert(FALSE);
 		rts_error_csa(CSA_ARG(cs_addrs) VARLSTCNT(4) ERR_TEXT, 2, RTS_ERROR_LITERAL("Compilation string too long"));
 	}
@@ -466,6 +486,7 @@ int gtm_trigger_complink(gv_trigger_t *trigdsc, boolean_t dolink)
 	{	/* Someone err'd.. */
 		run_time = gtm_trigger_comp_prev_run_time;
 		REVERT;
+		gtm_trigger_complink_objname = gtm_trigger_complink_srcname = NULL;	/* Removed below */
 		DEBUG_ONLY(send_msg_csa(CSA_ARG(cs_addrs) VARLSTCNT(5) ERR_TEXT, 2,
 					RTS_ERROR_LITERAL("TRIGCOMPFAIL"), TREF(dollar_zcstatus)));
 		unlink_ret = UNLINK(objname);	/* Delete the object file first since rtnname is the unique key */
@@ -522,6 +543,7 @@ int gtm_trigger_complink(gv_trigger_t *trigdsc, boolean_t dolink)
 	} else
 		assert(FALSE); 	/* This mv_stent should be the one we just pushed */
 	/* Remove temporary files created */
+	gtm_trigger_complink_objname = gtm_trigger_complink_srcname = NULL;
 	unlink_ret = UNLINK(objname);	/* Delete the object file first since rtnname is the unique key */
 #	ifdef DEBUG
 	if (-1 == unlink_ret)
