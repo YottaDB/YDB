@@ -17,8 +17,10 @@
 
 #include "error.h"
 #include "util.h"
+#include "gtmdbglvl.h"
 
 GBLREF	int4		exi_condition;
+GBLREF	uint4		ydbDebugLevel;
 GBLREF	boolean_t	created_core;
 GBLREF	boolean_t	dont_want_core;
 DEBUG_ONLY(GBLREF boolean_t ok_to_UNWIND_in_exit_handling;)
@@ -34,7 +36,12 @@ CONDITION_HANDLER(exi_ch)
 	START_CH(TRUE);
 	ESTABLISH(terminate_ch);
 	exi_condition = SIGNAL;
-	if (DUMPABLE)
+	/* A rundown step can get a STACKOFLOW when the process exits because of a STACKOFLOW, as the M stack is still full
+	 * (for example the global update in "turn_tracing_off()" can start an implicit transaction, which needs an M stack
+	 * entry). As in "mdb_condition_handler()", a STACKOFLOW does not dump a core unless GDL_DumpOnStackOFlow is set.
+	 * Instead, handle the STACKOFLOW like an error that is not DUMPABLE, so that the remaining rundown steps run.
+	 */
+	if (DUMPABLE && (((int)ERR_STACKOFLOW != SIGNAL) || (GDL_DumpOnStackOFlow & ydbDebugLevel)))
 	{
 		PRN_ERROR;
 		if (!SUPPRESS_DUMP)
