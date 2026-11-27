@@ -37,6 +37,7 @@
  */
 
 GBLREF boolean_t		is_tracing_on;				/* M profiling */
+GBLREF ch_ret_type		(*jbxm_dump_ch)();			/* Function pointer to jobexam_dump_ch */
 GBLREF boolean_t		async_dm_read, tp_timeout_set_xfer;
 GBLREF intrpt_state_t		intrpt_ok_state;
 GBLREF io_pair			io_std_device;
@@ -309,9 +310,25 @@ void async_action(bool lnfetch_or_start)
 {
 	boolean_t	save_async_dm_read;
 	intrpt_state_t	prev_intrpt_state;
+	condition_handler	*tmpctxt;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
+	/* If "jobexam_dump_ch()" is in the condition handler stack, $ZJOBEXAM() is writing its dump. That handler stops
+	 * every error of the dump, so it would lose the pending outofband event (see jobexam_process.c). Handlers that
+	 * the dump establishes on top of it (for example "gtm_maxstr_ch()") pass errors on, so look through the whole
+	 * stack and not only at the active handler. Leave the outofband event pending: the transfer table still points to
+	 * the op_*intrrpt* functions, so the next line start after $ZJOBEXAM() handles the outofband event. No M code runs
+	 * during the dump, so this is not a line start.
+	 */
+	for (tmpctxt = active_ch; tmpctxt >= &chnd[0]; tmpctxt--)
+	{
+		if (jbxm_dump_ch == tmpctxt->ch)
+		{
+			assert(!lnfetch_or_start);
+			return;
+		}
+	}
 	assert(INTRPT_IN_EVENT_HANDLING != intrpt_ok_state);
 	save_async_dm_read = async_dm_read;
 	async_dm_read = FALSE;
