@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2024 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2024 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -216,11 +216,26 @@ int resolve_ref(int errknt)
 						errknt++;
 						stx_error(ERR_LABELMISSING, 2, mlbx->mvname.len, mlbx->mvname.addr);
 						TREF(source_error_found) = 0;
-						tripref = newtriple(OC_RTERROR);
-						tripref->operand[0]
-							= put_ilit((OC_JMP == looptrip->opcode)
-								? ERR_LABELNOTFND
-								: ERR_LABELUNKNOWN); /* special error for GOTO jmp */
+						if (OC_JMP == looptrip->opcode)
+						{	/* GOTO: issue the error in the line of the GOTO, right before the jump, so
+							 * the M position of the error ($ZPOSITION, $ZSTATUS, ZSHOW "S") is the line
+							 * of the GOTO. "op_rterror()" does not unwind a frame for a GOTO (it tells
+							 * a GOTO by the LABELNOTFND error, see op_rterror.c), so code at the end of
+							 * the routine would report the last line of the routine instead. The jump
+							 * of the GOTO targets this triple, but the jump is never reached, as
+							 * "op_rterror()" does not return.
+							 */
+							tripref = maketriple(OC_RTERROR);
+							tripref->src = looptrip->src;
+							dqrins(looptrip, exorder, tripref);
+							tripref->operand[0] = put_ilit(ERR_LABELNOTFND);	/* special error for GOTO jmp */
+						} else
+						{	/* DO or extrinsic function: "op_rterror()" unwinds the frame that the call created,
+							 * so the code can be at the end of the routine.
+							 */
+							tripref = newtriple(OC_RTERROR);
+							tripref->operand[0] = put_ilit(ERR_LABELUNKNOWN);
+						}
 						tripref->operand[1] = put_ilit(TRUE);	/* This is a subroutine/func reference */
 						opnd->oprval.tref = tripref;
 						opnd->oprclass = TJMP_REF;
