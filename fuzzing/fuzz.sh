@@ -95,6 +95,13 @@ start_fuzzer() {
 	# has the error (see "gtm_dump_core.c.patch").
 	mkdir -p deaths
 	envvars="$envvars FUZZ_LOGDIR=$(printf %q "$PWD/deaths")"
+	# A trigger is compiled from a temporary file "trgtmpXXXXXX" (and its object file) in "ydb_tmp", which defaults to /tmp.
+	# The files are deleted after the compile, but a fuzzed process that dies in the compile (e.g. an assert failure or a
+	# fatal error, or afl-fuzz killing it) leaves them in /tmp, at a rate that put more than a million of them there in a
+	# few hours. Give each afl-fuzz instance its own "ydb_tmp" (the "tmp" subdirectory, where "cleaner.sh" deletes files
+	# older than a minute). That also keeps the other files that go in "ydb_tmp" (e.g. relinkctl files) out of /tmp.
+	mkdir -p tmp
+	envvars="$envvars ydb_tmp=$(printf %q "$PWD/tmp")"
 	if [ -n "${ydb_gbldir+set}" ]; then
 		# If "enhanced_fuzz.csh" chose to use a database, give each afl-fuzz instance its own database (in the "db"
 		# subdirectory, which "cleaner.sh" does not touch) so a process that dies holding crit, or a damaged database,
@@ -115,8 +122,8 @@ start_fuzzer() {
 		# in this directory (see "gtm_dump_core.c.patch" and "util_output.c.patch").
 		envvars="$envvars FUZZ_DB_LOGDIR=$(printf %q "$PWD/db")"
 		# A fuzzed process can create a statistics database of this database (e.g. with VIEW "STATSHARE"). It goes in
-		# "ydb_statsdir", which defaults to /tmp (as "ydb_tmp" is not set), so it outlives the fuzzing run and is seen by
-		# everything else on the host. Keep it in this directory too.
+		# "ydb_statsdir", which defaults to "ydb_tmp", where "cleaner.sh" would delete it while it is in use. Keep it in
+		# this directory too.
 		envvars="$envvars ydb_statsdir=$(printf %q "$PWD/db")"
 	fi
 	tmux new-session -d -s "$name" "env $envvars afl-fuzz -D -t 5000+ -i ../../inputs -o ../../output $role $name -- ../../$build/yottadb -dir"

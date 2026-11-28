@@ -107,5 +107,8 @@ do
 	done
 	# Remove all files under current directory whose modification time is older than 1 minute
 	find . -maxdepth 1 -type f -mmin +1 -delete
+	# Same for the "ydb_tmp" directory of this instance (see "fuzz.sh"), which has the temporary files of the trigger
+	# compiles that fuzzed processes did not finish
+	find tmp -maxdepth 1 -type f -mmin +1 -delete 2>/dev/null
 	sleep 10
 done
