@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2015 Fidelity National Information 	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -119,6 +119,12 @@ int do_indir_do(mval *v, unsigned char argcode)
 				return TRUE;
 			}
 		}
+		/* This is a GOTO @x to a label in the current routine. The compiler did not know the target, so the code at
+		 * the label could have been compiled assuming the previous global reference in the source is the last global
+		 * reference at run time. Like "flush_jmp()" does for a GOTO or ZGOTO to another routine, note that this is
+		 * not the case, so that the first global reference after the jump is not treated as a naked reference.
+		 */
+		SET_GV_NAMENAKED_STATE(NAMENAKED_UNKNOWNREFERENCE);
 		/* On non-shared binary calculate the mpc pointer similarly to the descriptions above. */
 		frame_pointer->mpc =
 			USHBIN_ONLY(LINE_NUMBER_ADDR(current_rhead, *addr))

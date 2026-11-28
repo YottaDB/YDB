@@ -211,6 +211,20 @@ int resolve_ref(int errknt)
 					{
 						opnd->oprclass = TJMP_REF;
 						opnd->oprval.tref = tripref;
+						if (OC_JMP == looptrip->opcode)
+						{	/* "looptrip" is a GOTO (OC_JMP, as opposed to OC_CALL for a DO or OC_EXFUN
+							 * for an extrinsic function) to a label in this routine. Record the jump in
+							 * the jump list of the target, like the TJMP_REF case above does, so that
+							 * "gvname2naked_optimize()" knows that the label can be reached from
+							 * somewhere other than the previous line and does not assume the previous
+							 * global reference in the source is the last global reference at run time.
+							 * A DO or an extrinsic function creates a new stack frame, which resets
+							 * "gv_namenaked_state" at run time, so only a GOTO needs this.
+							 */
+							tripbp = (tbp *)mcalloc(SIZEOF(tbp));
+							tripbp->bkptr = looptrip;
+							dqins(&tripref->jmplist, que, tripbp);
+						}
 					} else
 					{
 						errknt++;
