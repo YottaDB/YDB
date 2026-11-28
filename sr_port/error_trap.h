@@ -2,6 +2,9 @@
  * Copyright (c) 2001-2017 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
+ * Copyright (c) 2026 YottaDB LLC and/or its subsidiaries.	*
+ * All rights reserved.						*
+ *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
  *	under a license.  If you do not know the terms of	*
@@ -62,6 +65,22 @@ typedef	struct
 	unsigned char		*error_rtn_ctxt;	/* GTM_CONTEXT(ERROR_RTN) */
 	error_ret_fnptr		error_return_addr;	/* CODE_ADDRESS(ERROR_RETURN) */
 } dollar_ecode_type;
+
+/* TRUE if the mpc of the counted frame under a trap frame ($ZTRAP, $ETRAP or a device exception handler) is at the beginning
+ * of the line with the error. "symb_line()" treats an address as a return address, so it maps an address at the beginning of
+ * a line to the previous line; the callers add 1 to such an mpc to get the line with the error.
+ * - For a $ZTRAP or a device exception handler, "mdb_condition_handler()" resets the mpc of the frame to the beginning of the
+ *   line with the error (dollar_ecode.error_last_b_line), so that the line is retried after the trap, and does not set
+ *   SFF_ETRAP_ERR. So a frame without SFF_ETRAP_ERR has its mpc at the beginning of the line.
+ * - For a $ETRAP, "trans_code()" sets SFF_ETRAP_ERR and the mpc is not reset: it stays the return address of the call that
+ *   issued the error, which "symb_line()" maps to the line with the error as it is (adding 1 would give the next line if that
+ *   call was the last code of the line).
+ * - But if the code of a $ZTRAP or a device exception handler fails to compile, "trans_code_cleanup()" sets SFF_ETRAP_ERR in
+ *   the frame whose mpc was already reset as in the first case, so that the error is rethrown. SFF_ETRAP_ERR alone then does
+ *   not tell the two cases apart, but the mpc does: only a reset mpc is dollar_ecode.error_last_b_line.
+ * The caller needs "GBLREF dollar_ecode_type dollar_ecode".
+ */
+#define TRAP_FRAME_MPC_AT_LINE_START(FP)	(!((FP)->flags & SFF_ETRAP_ERR) || ((FP)->mpc == dollar_ecode.error_last_b_line))
 
 typedef struct
 {

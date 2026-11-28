@@ -37,9 +37,11 @@
 #include "callg.h"
 #include "gtmmsg.h"
 #include "str2gvargs.h"
+#include "error_trap.h"
 
 GBLREF 	boolean_t		is_tracing_on;
 GBLREF 	stack_frame		*frame_pointer;
+GBLREF	dollar_ecode_type	dollar_ecode;
 GBLREF 	mval			dollar_job;
 GBLREF	uint4			process_id;
 GBLREF	int4			gtm_trigger_depth;
@@ -818,7 +820,7 @@ STATICFNDEF void get_entryref_information(boolean_t line, trace_entry *tmp_trc_t
 		assert(fp);
 		if (ADDR_IN_CODE(fp->mpc, fp->rvector))
 		{
-			if (line_reset)
+			if (line_reset && TRAP_FRAME_MPC_AT_LINE_START(fp))
 				addr = fp->mpc + 1;
 			else
 				addr = fp->mpc;

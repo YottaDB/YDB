@@ -25,6 +25,7 @@
 #include "io.h"
 #include "copy.h"
 #include "rtn_src_chksum.h"
+#include "error_trap.h"
 
 #define ZTRAP_FRAME		"    ($ZTRAP)"
 #define ZBRK_FRAME		"    (ZBREAK)"
@@ -44,6 +45,7 @@
 #define HAS_TRANS_CODE_ERR(fp)	(fp->flags & SFF_ZTRAP_ERR || fp->flags & SFF_DEV_ACT_ERR)
 
 GBLREF stack_frame *frame_pointer;
+GBLREF dollar_ecode_type dollar_ecode;
 
 void zshow_stack(zshow_out *output, boolean_t show_checksum)
 {
@@ -96,7 +98,7 @@ void zshow_stack(zshow_out *output, boolean_t show_checksum)
 			}
 			if (line_reset && ADDR_IN_CODE(fp->mpc, fp->rvector))
 			{
-				addr = fp->mpc + 1;
+				addr = fp->mpc + (TRAP_FRAME_MPC_AT_LINE_START(fp) ? 1 : 0);
 				line_reset = FALSE;
 			} else
 				addr = fp->mpc;

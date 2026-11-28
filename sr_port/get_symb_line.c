@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2025 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -51,7 +51,7 @@ unsigned char *get_symb_line(unsigned char *out, int max_len, unsigned char **b_
 		{
 			if (NULL != ctxt)
 				*ctxt = fpctxt;
-			if (line_reset)
+			if (line_reset && TRAP_FRAME_MPC_AT_LINE_START(fp))
 				addr = fpmpc + 1;
 			else
 				addr = fpmpc;
