@@ -112,16 +112,34 @@ void dse_f_key(void)
 	path[0] = ksrch_root;
 	patch_find_root_search = FALSE;
 	if (!dse_ksrch(path[0], &path[1], &offset[0], &targ_key[0], size, DSE_KSRCH_ROOT_LEVL))
-	{	memcpy(util_buff, "!/Key not found, would be in block  ", 36);
-		util_len = 36;
-		util_len += i2hexl_nofill(path[patch_path_count - 2], (uchar_ptr_t)&util_buff[util_len], MAX_HEX_INT8);
-		memcpy(&util_buff[util_len], ".", 1);
-		util_len += 1;
-		util_buff[util_len] = 0;
-		util_out_print(util_buff, FALSE);
-		patch_path_count -= 1;
+	{
+		if (2 > patch_path_count)
+		{	/* "dse_ksrch()" failed at the root block of the global (and issued an error about the level of that
+			 * block) before searching any block. So there is no block that the key would be in, and
+			 * "path[patch_path_count - 2]" below would be an entry before the start of "path". There is no
+			 * global tree path either, so the code below only shows the root block of the global.
+			 */
+			assert(1 == patch_path_count);
+			util_out_print("!/Key not found.", FALSE);
+			patch_path_count = 0;
+		} else
+		{
+			memcpy(util_buff, "!/Key not found, would be in block  ", 36);
+			util_len = 36;
+			util_len += i2hexl_nofill(path[patch_path_count - 2], (uchar_ptr_t)&util_buff[util_len], MAX_HEX_INT8);
+			memcpy(&util_buff[util_len], ".", 1);
+			util_len += 1;
+			util_buff[util_len] = 0;
+			util_out_print(util_buff, FALSE);
+			patch_path_count -= 1;
+		}
 	} else
-	{	memcpy(util_buff, "!/Key found in block  ", 22);
+	{	/* "dse_ksrch()" returns TRUE before it increments "patch_path_count" if the key is in the block that it was
+		 * called with (a root block at level 0), so "patch_path_count" is at least 1 and "path[patch_path_count - 1]"
+		 * is an entry of "path".
+		 */
+		assert(1 <= patch_path_count);
+		memcpy(util_buff, "!/Key found in block  ", 22);
 		util_len = 22;
 		util_len += i2hexl_nofill(path[patch_path_count - 1], (uchar_ptr_t)&util_buff[util_len], MAX_HEX_INT8);
 		memcpy(&util_buff[util_len], ".", 1);
