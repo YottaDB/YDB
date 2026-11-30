@@ -3,7 +3,7 @@
  * Copyright (c) 2015-2024 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2017-2025 YottaDB LLC and/or its subsidiaries. *
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries. *
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -167,6 +167,22 @@ int	gtm_multi_proc(gtm_multi_proc_fnptr_t fnptr, int ntasks, int max_procs,
 		save_errno = errno;
 		SNPRINTF(errstr, SIZEOF(errstr), "shmat() : shmid=%d shmsize=0x%llx", shmid, (unsigned long long)shm_size);
 		gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_SYSCALL, 5, LEN_AND_STR(errstr), CALLFROM, save_errno);
+		shm_rmid(shmid);	/* Do not leave behind the segment that this process could not attach */
+		return -1;
+	}
+	/* The forked off children inherit the attachment of this process to the segment, and no process attaches to the
+	 * segment by its id. So mark the segment for removal now. The system then removes the segment when the last
+	 * attached process detaches or exits, even if this process or a child is killed (e.g. with a kill -9) before
+	 * "gtm_multi_proc_finish" runs. Without this, such a kill left an IPC_PRIVATE segment that no MUPIP RUNDOWN can
+	 * find, as the segment is not tied to any file.
+	 */
+	if (0 != shm_rmid(shmid))
+	{
+		save_errno = errno;
+		SNPRINTF(errstr, SIZEOF(errstr), "shm_rmid() : shmid=%d", shmid);
+		gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_SYSCALL, 5, LEN_AND_STR(errstr), CALLFROM, save_errno);
+		shmdt((void *)multi_proc_shm_hdr);
+		multi_proc_shm_hdr = NULL;
 		return -1;
 	}
 	/* Initialize shm hdr */
@@ -307,7 +323,6 @@ void	gtm_multi_proc_helper(void)
 int	gtm_multi_proc_finish(gtm_multi_proc_fnptr_t finish_fnptr)
 {
 	int			max_procs, tasknum, num_pids_to_wait, num_pids_waited, save_errno;
-	int			shmid;
 	int			stat;	/* child exit status */
 #	ifdef _BSD
         union wait      	wait_stat;
@@ -411,20 +426,8 @@ int	gtm_multi_proc_finish(gtm_multi_proc_fnptr_t finish_fnptr)
 		if (ret2 && !final_ret)
 			final_ret = ret2;
 	}
-	shmid = mp_hdr->shmid;
-	ret2 = shm_rmid(shmid);
-	if (0 != ret2)
-	{
-		assert(FALSE);
-		save_errno = errno;
-		SNPRINTF(errstr, SIZEOF(errstr), "shm_rmid() : shmid=%d", shmid);
-		gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(8)
-					ERR_SYSCALL, 5, LEN_AND_STR(errstr), CALLFROM, save_errno);
-		if (!final_ret)
-		{
-			final_ret = ret2;
-			assert(FALSE);
-		}
-	}
+	/* The segment was marked for removal right after "gtm_multi_proc" attached the segment, so the system removes the
+	 * segment when this process detaches or exits.
+	 */
 	return final_ret;
 }
