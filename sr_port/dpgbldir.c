@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2025 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -203,16 +203,18 @@ gd_addr *zgbldir_opt(mval *v, boolean_t env_translated, boolean_t force_load)
 		name->link = NULL;
 	gdr_name_head = name;
 	gdr_name_head->gd_ptr = gd_ptr;
-	if ((NULL == name->link) && (MUPIP_UPGRADE_IN_PROGRESS != mu_upgrade_in_prog))
+	if ((NULL == name->link) && (MUPIP_UPGRADE_OFF == mu_upgrade_in_prog))
 	{	/* Now that the FIRST global directory has been opened by this process, check if "ydb_app_ensures_isolation"
 		 * env var was specified. If so do needed initialization for that here. Cannot do this initialization before
 		 * here as it can cause STATSDB related issues (YDB#1047).
 		 *
-		 * Also if "mupip upgrade" is in progress, it overrides all names to be in the current region and resets
-		 * "gvt->gd_csa = cs_addrs" for all gvts in "gv_target_list" which includes all gvts in "gvt_pending_list"
-		 * too. This can cause assert failures in "process_gvt_pending_list()" due to the "gvt->gd_csa" overwrite.
-		 * In that case, ignore the "ydb_app_ensures_isolation" env var as this process is operating with a tampered
-		 * global directory.
+		 * Also if "mupip upgrade" or "mupip reorg -upgrade" is in progress, it overrides all names to be in the current
+		 * region ("remap_globals_to_one_region()"). "mupip upgrade" also resets "gvt->gd_csa = cs_addrs" for all gvts in
+		 * "gv_target_list" which includes all gvts in "gvt_pending_list" too. This can cause assert failures in
+		 * "process_gvt_pending_list()" due to the "gvt->gd_csa" overwrite. And in "mupip reorg -upgrade", the gvts
+		 * set up here would point to the region that the original global directory maps the name to, which is not
+		 * the region being upgraded, causing assert failures (in "gvcst_root_search()") and SIG-11s. In either case,
+		 * ignore the "ydb_app_ensures_isolation" env var as this process is operating with a tampered global directory.
 		 */
 		char	*ptr;
 		mval	noiso_lit, gbllist;

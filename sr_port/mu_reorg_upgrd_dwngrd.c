@@ -177,7 +177,12 @@ void	mu_reorg_upgrd_dwngrd(void)
 	/* Get list of regions to upgrade */
 	file = (CLI_PRESENT == cli_present("FILE"));
 	region = (CLI_PRESENT == cli_present("REGION")) || (CLI_PRESENT == cli_present("R"));
-	gvinit();									/* initialize gd_header needed mu_getlst */
+	mu_upgrade_in_prog = MUPIP_REORG_UPGRADE_IN_PROGRESS;	/* needed to signal "zgbldir_opt()" (called inside "gvinit()")
+								 * to not process YDBENVINDX_APP_ENSURES_ISOLATION env var.
+								 * See comment there for more details.
+								 */
+	gvinit();							/* initialize gd_header needed mu_getlst */
+	mu_upgrade_in_prog = MUPIP_UPGRADE_OFF;
 	if ((file == region) && (TRUE == file))
 		mupip_exit(ERR_MUQUALINCOMP);
 	else if (region)
