@@ -286,6 +286,7 @@ void readline_init(void* handle) {
 	vrl_redisplay_function		= dlsym(handle, "rl_redisplay_function");
 	vrl_readline_state		= dlsym(handle, "rl_readline_state");
 	vrl_getc_function		= dlsym(handle, "rl_getc_function");
+	vrl_outstream			= dlsym(handle, "rl_outstream");
 	EOL				= 1;
 
 	if (!(
@@ -330,6 +331,7 @@ void readline_init(void* handle) {
 				&& vrl_redisplay_function
 				&& vrl_readline_state
 				&& vrl_getc_function
+				&& vrl_outstream
 				&& EOL
 				))
 		return;
@@ -634,15 +636,13 @@ void readline_read_mval(mval *v) {
 			int 	done;
 			char	*old_string; /* to free after we replace rl_line_buffer */
 
-			/* Somehow interrupts disable echo on the terminal; re-enable.
-			 * That's what the funky SETTERM_IF_NEEDED, RESETTERM_IF_NEEDED do.
-			 * This sends in an extra line feed with Readline v7 *
-			 */
-			SETTERM_IF_NEEDED(io_ptr, tt_ptr);
-			RESETTERM_IF_NEEDED(io_ptr, EXPECT_SETTERM_DONE_TRUE);
-
 			/* Interrupt happened outside of direct mode; or we overflowed the stack - Call unwinder */
 			if (dollar_zininterrupt || sigwinch_inprog) {
+				/* Somehow interrupts disable echo on the terminal; re-enable.
+				 * That's what the funky SETTERM_IF_NEEDED, RESETTERM_IF_NEEDED do.
+				 */
+				SETTERM_IF_NEEDED(io_ptr, tt_ptr);
+				RESETTERM_IF_NEEDED(io_ptr, EXPECT_SETTERM_DONE_TRUE);
 				if (NULL != ydb_readline_state) {
 					/* Don't do a free on ydb_readline_state->buffer, as the memory location will be reused
 					 * by readline again.
@@ -653,8 +653,12 @@ void readline_read_mval(mval *v) {
 				tt_ptr->mupintr = FALSE;
 				RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZINTDIRECT);
 			}
-
 			if (NULL == ydb_readline_state) {
+				/* Somehow interrupts disable echo on the terminal; re-enable.
+				 * That's what the funky SETTERM_IF_NEEDED, RESETTERM_IF_NEEDED do.
+				 */
+				SETTERM_IF_NEEDED(io_ptr, tt_ptr);
+				RESETTERM_IF_NEEDED(io_ptr, EXPECT_SETTERM_DONE_TRUE);
 				/* Nothing was saved on the way in, for either of the two reasons the save above is
 				 * skipped: the out-of-band event reached us without interrupting a freadline() call, or
 				 * it interrupted one while rl_initialize() was still running. Either way there is no
@@ -667,13 +671,22 @@ void readline_read_mval(mval *v) {
 				tt_ptr->mupintr = FALSE;
 				continue;
 			}
+			/* The out-of-band event interrupted a freadline() call. libreadline set the terminal up for its own reads
+			 * (no echo, no line buffering), still records that, and the terminal stayed set up that way while
+			 * $ZINTERRUPT ran. So the readline() call below reads the rest of the line with the terminal as
+			 * libreadline expects, and the terminal is left alone here. Putting the terminal back to its normal
+			 * settings first would make the terminal echo any key typed before libreadline set the terminal up again,
+			 * and libreadline would then echo the same keys a second time.
+			 */
 			/* Is the readline done? (i.e. interrupt received after we pressed enter) */
 			done = ydb_readline_state->done;
 			/* Old string (->buffer will be replaced in readline_after_zinterrupt_startup_hook) */
 			old_string = ydb_readline_state->buffer;
-			/* Temporarily use a different start-up hook to restore data and not reprompt after interrupt */
+			/* Temporarily use a different start-up hook to restore the line typed before the interrupt */
 			*vrl_startup_hook = readline_after_zinterrupt_startup_hook;
-			/* Ditto, don't repaint the screen; use existing text already entered */
+			/* The first redisplay updates only libreadline's record of what is on the terminal, after which
+			 * the normal redisplay function echoes the rest of the line (see "readline_after_zinterrupt_redisplay").
+			 */
 			*vrl_redisplay_function = readline_after_zinterrupt_redisplay;
 			/* Readline call */
 			/* For (TREF(gtmprompt)).addr, see below for an explanation. */
@@ -1002,16 +1015,40 @@ int readline_after_zinterrupt_startup_hook(void) {
 
 	/* Put saved string from before interrupt (this will be freed normally as if readline malloc'ed it in the first place) */
 	ydb_readline_state->buffer = (char *)tt_ptr->tt_state_save.buffer_start;
-	/* TODO: I think rl_point, rl_end, are not set correctly, leading us to have various things no work after interrupt.
-	 * It's possible that to fix this we have to edit the redisplay function below.
-	 */
 	frl_restore_state(ydb_readline_state);
-	*vrl_already_prompted = 1;
+	/* libreadline starts its record of what is on the terminal afresh, from the start of a terminal line, right
+	 * after this hook returns (rl_already_prompted is 0). "readline_after_zinterrupt_redisplay" then fills in that
+	 * record without writing to the terminal.
+	 */
+	*vrl_already_prompted = 0;
 	return 0;
 }
 
-/* Called after zinterrupt: redisplay hook */
+/* Called after zinterrupt: redisplay hook, for the first redisplay of the readline() call that resumes the line.
+ * The prompt and the line typed so far are still on the terminal as libreadline displayed them, with the cursor where
+ * libreadline left it, as $ZINTERRUPT cannot write to the terminal (ZINTRECURSEIO). Have libreadline's own redisplay
+ * function update libreadline's record of what is on the terminal to match, but with its output going to /dev/null, so
+ * that nothing is written to the terminal. Then use the normal redisplay function for the rest of the line, so that the
+ * rest of the line is echoed as it is typed.
+ */
 void readline_after_zinterrupt_redisplay(void) {
-	/* Redisplay should do nothing after zinterrupt */
+	FILE	*out;
+	int	fd, save_fd, null_fd;
+
+	out = *vrl_outstream;
+	fflush(out);
+	fd = fileno(out);
+	save_fd = dup(fd);
+	null_fd = open("/dev/null", O_WRONLY);
+	if ((0 <= save_fd) && (0 <= null_fd) && (0 <= dup2(null_fd, fd))) {
+		frl_redisplay();
+		fflush(out);
+		dup2(save_fd, fd);
+	}
+	if (0 <= null_fd)
+		close(null_fd);
+	if (0 <= save_fd)
+		close(save_fd);
+	*vrl_redisplay_function = frl_redisplay;
 	return;
 }

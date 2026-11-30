@@ -95,4 +95,5 @@ GBLREF int			*vrl_already_prompted;
 GBLREF rl_voidfunc_t 		**vrl_redisplay_function;
 GBLREF int			*vrl_readline_state;
 GBLREF rl_getc_func_t		**vrl_getc_function;
+GBLREF FILE			**vrl_outstream;
 #endif
