@@ -418,6 +418,7 @@ static boolean_t gv_dataflow(triple *curtrip, DEBUG_ONLY_COMMA(boolean_t *oc_see
 	case OC_INDFNNAME:  /* $name(@a) */
 	case OC_INDFNNAME2: /* $name(@a) */
 	case OC_TROLLBACK:  /* trollback */
+	case OC_BREAK:      /* break: Direct Mode can reference globals before a ZCONTINUE returns to the next command */
 	/* not present because they already imply INDSAVGLVN:
 	 * INDO2: $order(@y,a)
 	 * INDGET1: set $zpiece(@x,1)=y
