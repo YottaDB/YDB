@@ -3,7 +3,7 @@
  * Copyright (c) 2009-2020 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2023 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -180,5 +180,7 @@ boolean_t	ss_destroy_context(snapshot_context_ptr_t );
 void		ss_anal_shdw_file(char *, int);
 
 void		ss_initiate_call_on_signal(void);
+
+void		ss_initiate_error_cleanup(void);
 
 #endif

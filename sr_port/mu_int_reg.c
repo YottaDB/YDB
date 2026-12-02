@@ -195,7 +195,7 @@ void mu_int_reg(gd_region *reg, boolean_t *return_value, boolean_t return_after_
 		{
 			mu_int_skipreg_cnt++;
 			assert(NULL != csa->ss_ctx);
-			ss_release(&csa->ss_ctx);
+			ss_initiate_error_cleanup();	/* Releases the snapshot and resets "call_on_signal" */
 			ointeg_this_reg = FALSE; /* Turn off ONLINE INTEG for this region */
 			assert(process_id != cnl->in_crit); /* Ensure ss_initiate released the crit before returning */
 			assert(!FROZEN_HARD(csa)); /* Ensure region is unfrozen before returning from ss_initiate */

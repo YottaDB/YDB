@@ -67,12 +67,16 @@
 #include "hugetlbfs_overrides.h"
 
 GBLREF	boolean_t		muint_fast, ointeg_this_reg, online_specified;
+GBLREF	sgmnt_addrs		*cs_addrs;
 GBLREF	gd_region		*gv_cur_region;
 GBLREF	uint4			process_id;
 GBLREF 	void			(*call_on_signal)();
 #ifdef DEBUG_ONLY
 GBLREF	int			process_exiting;
 #endif
+
+/* TRUE while "ss_initiate" has incremented "cnl->inhibit_kills" and not yet decremented it */
+STATICDEF boolean_t		ss_initiate_kills_inhibited;
 
 error_def(ERR_BUFFLUFAILED);
 error_def(ERR_DBROLLEDBACK);
@@ -125,6 +129,7 @@ ZOS_ONLY(error_def(ERR_TEXT);)
 		DECR_INHIBIT_KILLS(CNL);					\
 		rel_crit(REG);							\
 	}									\
+	ss_initiate_kills_inhibited = FALSE;					\
 }
 
 #define SS_INIT_SHM(SS_SHMSIZE, SS_SHMADDR, SS_SHMID, RESIZE_NEEDED, RC)				\
@@ -195,6 +200,34 @@ void	ss_initiate_call_on_signal(void)
 	assert(NULL != csa->ss_ctx);
 	ss_release(&csa->ss_ctx);
 	return;
+}
+
+/* Undo the work of an "ss_initiate" (in the region "gv_cur_region") that did not complete. Invoked by the caller of
+ * "ss_initiate" when "ss_initiate" returns FALSE, and by the condition handler of that caller after an error that the
+ * handler does not pass on, for example an error from "wcs_flu" in "ss_initiate". Such an error unwinds "ss_initiate"
+ * before it can undo its own work. Otherwise "cnl->inhibit_kills" stays incremented, which makes every later KILL restart,
+ * and the shadow file and the snapshot shared memory stay. Until "ss_initiate" records them in the snapshot area of the
+ * database shared memory, only the snapshot context of this process knows them, so neither "gds_rundown" nor MUPIP RUNDOWN
+ * removes them. "call_on_signal" is reset as well, as "ss_initiate_call_on_signal" needs the snapshot context that this
+ * releases. A snapshot that "ss_initiate" set up completely (SNAPSHOT_INIT_DONE) is left to the caller and to "gds_rundown".
+ */
+void	ss_initiate_error_cleanup(void)
+{
+	sgmnt_addrs		*csa;
+
+	csa = &FILE_INFO(gv_cur_region)->s_addrs;
+	if ((NULL == csa->ss_ctx) || (SNAPSHOT_INIT_DONE == csa->ss_ctx->cur_state))
+		return;
+	assert(cs_addrs == csa);	/* "ss_release" works on "cs_addrs" */
+	if (ss_initiate_kills_inhibited)
+	{
+		DECR_INHIBIT_KILLS(csa->nl);
+		ss_initiate_kills_inhibited = FALSE;
+	}
+	if (ss_initiate_call_on_signal == call_on_signal)
+		call_on_signal = NULL;
+	ss_release(&csa->ss_ctx);
+	assert(NULL == csa->ss_ctx);
 }
 
 boolean_t	ss_initiate(gd_region *reg,			/* Region in which snapshot has to be started */
@@ -445,6 +478,7 @@ boolean_t	ss_initiate(gd_region *reg,			/* Region in which snapshot has to be st
 	assert(NULL != util_ss_ptr->header);
 	grab_crit(reg, WS_97);
 	INCR_INHIBIT_KILLS(cnl);
+	ss_initiate_kills_inhibited = TRUE;
 	kip_pids_arr_ptr = cnl->kip_pid_array;
 	ss_shmsize = 0;
 	crit_counter = 1;
@@ -648,6 +682,7 @@ boolean_t	ss_initiate(gd_region *reg,			/* Region in which snapshot has to be st
 	FILL_SS_FILHDR_INFO(ss_shm_ptr, ss_filhdr_ptr)
 	ss_shm_ptr->preserve_snapshot = preserve_snapshot;
 	DECR_INHIBIT_KILLS(cnl);
+	ss_initiate_kills_inhibited = FALSE;
 	/* announce GT.M that it's now ok to write the before images */
 	if (!SNAPSHOTS_IN_PROG(cnl))
 		SET_SNAPSHOTS_IN_PROG(cnl);

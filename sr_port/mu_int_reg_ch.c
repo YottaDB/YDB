@@ -25,6 +25,7 @@
 #include "util.h"
 #ifdef UNIX
 #include "ftok_sems.h"
+#include "db_snapshot.h"
 GBLREF gd_region	*gv_cur_region;
 #endif
 
@@ -60,6 +61,8 @@ CONDITION_HANDLER(mu_int_reg_ch)
 		csa = &FILE_INFO(gv_cur_region)->s_addrs;
 		if (csa->now_crit)
 			rel_crit(gv_cur_region);
+		/* Undo what "ss_initiate" did if the error unwound it */
+		ss_initiate_error_cleanup();
 	}
 	UNWIND(NULL,NULL);
 }
