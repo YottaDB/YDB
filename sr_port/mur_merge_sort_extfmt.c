@@ -3,7 +3,7 @@
  * Copyright (c) 2015-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2017-2023 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -383,6 +383,22 @@ int mur_merge_sort_extfmt(void)
 								ERR_SYSCALL, 5, LEN_AND_STR(errstr), CALLFROM, save_errno);
 					goto cleanup;
 				}
+				/* The child process that created the segment has exited, so this process is the only one
+				 * attached. Mark the segment for removal now, so that the system removes the segment when
+				 * this process detaches or exits, however this process ends. If this process were killed
+				 * before the "shm_rmid" at the end of this function, no process would know the id of the
+				 * segment any more. Clear the id so that the end of this function does not remove the
+				 * segment again.
+				 */
+				if (0 != shm_rmid(shmid))
+				{
+					save_errno = errno;
+					SNPRINTF(errstr, SIZEOF(errstr), "shm_rmid() : shmid=%d", shmid);
+					gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(8)
+								ERR_SYSCALL, 5, LEN_AND_STR(errstr), CALLFROM, save_errno);
+					goto cleanup;
+				}
+				shm_rctl->jnlext_shmid = INVALID_SHMID;
 			} else
 				shm_ptr = NULL;
 			for (size_ptr = &shm_rctl->jnlext_list_size[0], recstat = 0;
