@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2024 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2017-2019 YottaDB LLC and/or its subsidiaries. *
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries. *
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -56,6 +56,7 @@
 #include "interlock.h"
 #include "add_inter.h"
 #include "do_shmat.h"
+#include "ipcrmid.h"
 #include "rel_quant.h"
 #include "wcs_timer_start.h"
 #include "gds_rundown.h"
@@ -798,6 +799,10 @@ finish:
 				if (-1 == (sm_long_t)shmPtr)
 				{
 					save_errno = errno;
+					/* The id of the segment is not yet in "shm_rctl->jnlext_shmid", so the parent would not
+					 * remove the segment. Remove it here, as no other process knows about it.
+					 */
+					shm_rmid(shmid);
 					SNPRINTF(errstr, SIZEOF(errstr),
 						"shmat() : shmid=%d shmsize=0x%llx", shmid, (unsigned long long)shm_size);
 					MUR_SET_MULTI_PROC_KEY(rctl, multi_proc_key);	/* to print region name prefix */
