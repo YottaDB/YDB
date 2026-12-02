@@ -1,6 +1,6 @@
 #################################################################
 #								#
-# Copyright (c) 2018 YottaDB LLC and/or its subsidiaries.	#
+# Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	#
 # All rights reserved.						#
 #								#
 # Copyright (c) 2018 Stephen L Johnson. All rights reserved.	#
@@ -34,7 +34,8 @@ ENTRY op_fetchintrrpt
 	str	x30, [x15, #msf_mpc_off]
 	str	x24, [x15, #msf_ctxt_off]
 	bl	gtm_fetch
-	ldr	x15, =neterr_pending
+	adrp	x15, neterr_pending
+	add	x15, x15, :lo12:neterr_pending
 	ldrb	w15, [x15]
 	cbz	w15, l1
 	bl	outofband_clear

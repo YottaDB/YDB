@@ -1,6 +1,6 @@
 #################################################################
 #								#
-# Copyright (c) 2018-2020 YottaDB LLC and/or its subsidiaries.	#
+# Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	#
 # All rights reserved.						#
 #								#
 # Copyright (c) 2018 Stephen L Johnson. All rights reserved.	#
@@ -38,7 +38,8 @@ ENTRY opp_zstepret
 	ldrh	w2, [x10, #msf_typ_off]
 	tst	w2, #1
 	b.eq	l1
-	ldr	x2, =zstep_level
+	adrp	x2, zstep_level
+	add	x2, x2, :lo12:zstep_level
 	ldr	x2, [x2]
 	cmp	x2, x10
 	b.gt	l1
@@ -52,7 +53,8 @@ ENTRY opp_zstepretarg
 	mov	x28, x1
 	bl	op_zstepretarg_helper
 	ldr	x10, [x19]
-	ldr	x2, =zstep_level
+	adrp	x2, zstep_level
+	add	x2, x2, :lo12:zstep_level
 	ldr	x2, [x2]
 	cmp	x2, x10
 	b.gt	l2
@@ -144,7 +146,8 @@ ENTRY op_zstzb_fet_over
 zstzbfo1:
 	ldr	x0, [x19]
 	bl	op_zbreak
-	ldr	x2, =zstep_level
+	adrp	x2, zstep_level
+	add	x2, x2, :lo12:zstep_level
 	ldr	x2, [x2]
 	ldr	x10, [x19]
 	cmp	x2, x10
@@ -167,7 +170,8 @@ ENTRY op_zstzb_st_over
 	ldr	x0, [x19]
 	str	x30, [x0, #msf_mpc_off]
 	bl	op_zbreak
-	ldr	x1, =zstep_level
+	adrp	x1, zstep_level
+	add	x1, x1, :lo12:zstep_level
 	ldr	x1, [x1]
 	ldr	x10, [x19]
 	cmp	x1, x10
@@ -195,7 +199,8 @@ ENTRY op_zst_fet_over
 	b.le	zstfo1
 	mov	sp, x29					/* One or more args on stack, fix stack pointer */
 zstfo1:
-	ldr	x1, =zstep_level
+	adrp	x1, zstep_level
+	add	x1, x1, :lo12:zstep_level
 	ldr	x1, [x1]
 	ldr	x10, [x19]
 	cmp	x1, x10
@@ -213,7 +218,8 @@ ENTRY op_zst_st_over
 	CHKSTKALIGN				/* Verify stack alignment */
 	ldr	x10, [x19]
 	str	x30, [x10, #msf_mpc_off]
-	ldr	x2, =zstep_level
+	adrp	x2, zstep_level
+	add	x2, x2, :lo12:zstep_level
 	ldr	x2, [x2]
 	cmp	x2, x10
 	b.gt	l10
@@ -229,7 +235,8 @@ l10:
 ENTRY opp_zst_over_ret
 	CHKSTKALIGN				/* Verify stack alignment */
 	ldr	x10, [x19]
-	ldr	x2, =zstep_level
+	adrp	x2, zstep_level
+	add	x2, x2, :lo12:zstep_level
 	ldr	x2, [x2]
 	ldr	x0, [x10, #msf_old_frame_off]
 	cmp	x2, x0
@@ -245,7 +252,8 @@ ENTRY opp_zst_over_retarg
 	bl	op_zst_over_retarg_helper
 	ldr	x10, [x19]
 	ldr	x10, [x10, #msf_old_frame_off]
-	ldr	x2, =zstep_level
+	adrp	x2, zstep_level
+	add	x2, x2, :lo12:zstep_level
 	ldr	x2, [x2]
 	cmp	x2, x10
 	b.gt	l12

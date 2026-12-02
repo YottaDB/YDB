@@ -1,6 +1,6 @@
 #################################################################
 #								#
-# Copyright (c) 2018 YottaDB LLC and/or its subsidiaries.	#
+# Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	#
 # All rights reserved.						#
 #								#
 # Copyright (c) 2018 Stephen L Johnson. All rights reserved.	#
@@ -30,7 +30,8 @@
 ENTRY op_startintrrpt
 	putframe
 	CHKSTKALIGN					/* Verify stack alignment */
-	ldr	x0, =neterr_pending
+	adrp	x0, neterr_pending
+	add	x0, x0, :lo12:neterr_pending
 	ldrb	w0, [x0]
 	cbz	w0, l1
 	bl	outofband_clear

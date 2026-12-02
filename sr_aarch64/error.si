@@ -2,7 +2,7 @@
 #								#
 # Copyright 2001, 2014 Fidelity Information Services, Inc	#
 #								#
-# Copyright (c) 2018 YottaDB LLC and/or its subsidiaries.	#
+# Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	#
 # All rights reserved.						#
 #								#
 # Copyright (c) 2018 Stephen L Johnson. All rights reserved.	#
@@ -37,9 +37,11 @@ chnd_jmp	 =	24
 
 .macro ESTABLISH
         bl	gtm_asm_establish		/* Bulk of ESTABLISH macro */
-	ldr	x0, =ctxt
+	adrp	x0, ctxt
+	add	x0, x0, :lo12:ctxt
 	ldr	x0, [x0]
-	ldr	x2, =mdb_condition_handler
+	adrp	x2, mdb_condition_handler
+	add	x2, x2, :lo12:mdb_condition_handler
 	str	x2, [x0, #chnd_ch]		/* ctxt->ch = x */
 	mov	x1, xzr				/* setjmp(ctxt->jmp) */
 	add	x0, x0, #chnd_jmp
@@ -48,7 +50,8 @@ chnd_jmp	 =	24
 	/* This return point is when an error was unwound or a MUM_TSTART was run. We need to reduce the
 	 * rts_error_depth before doing anything else.
 	 */
-	ldr	x1, =gtm_threadgbl
+	adrp	x1, gtm_threadgbl
+	add	x1, x1, :lo12:gtm_threadgbl
 	ldr	x1, [x1]
 	ldr	w2, [x1, #ggo_rts_error_depth]
 	cbz	w2, 2f				/* Verify value is non-zero before decrementing */
@@ -63,10 +66,12 @@ chnd_jmp	 =	24
 .endm
 
 .macro REVERT
-	ldr	x3, =ctxt			/* active_ch = ctxt->save_active_c */
+	adrp	x3, ctxt			/* active_ch = ctxt->save_active_c */
+	add	x3, x3, :lo12:ctxt
 	ldr	x0, [x3]
 	ldr	x2, [x0, #chnd_save_active]
-	ldr	x1, =active_ch
+	adrp	x1, active_ch
+	add	x1, x1, :lo12:active_ch
 	ldr	x1, [x1]
 	str	x2, [x1]
 	sub	x0, x0, #chnd_size		/* ctxt-- */

@@ -105,7 +105,8 @@ ENTRY op_extexfun
 	/*
 	 * We have a negative index. Use lnk_proxy as a proxy linkage table.
 	 */
-	ldr	x2, =gtm_threadgbl
+	adrp	x2, gtm_threadgbl
+	add	x2, x2, :lo12:gtm_threadgbl
 	ldr	x2, [x2]					/* x2 contains threadgbl base */
 	ldr	x3, =ggo_lnk_proxy
 	add	x3, x3, x2					/* -> lnk_proxy.rtnhdr_adr */

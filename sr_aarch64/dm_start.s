@@ -1,6 +1,6 @@
 #################################################################
 #								#
-# Copyright (c) 2018-2020 YottaDB LLC and/or its subsidiaries.	#
+# Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	#
 # All rights reserved.						#
 #								#
 # Copyright (c) 2018 Stephen L Johnson. All rights reserved.	#
@@ -43,22 +43,29 @@ ENTRY dm_start
 	stp	x29, x30, [sp, #80]
 	mov	x29, sp
 	CHKSTKALIGN					/* Verify stack alignment */
-	ldr	x9, =mumps_status
+	adrp	x9, mumps_status
+	add	x9, x9, :lo12:mumps_status
 	mov	w10, #1
 	str	w10, [x9]				/* Init mumps_status to 1 */
-	ldr	x23, =xfer_table			/* x23 GTM_REG_XFER_TABLE */
-	ldr	x19, =frame_pointer			/* X19 REG_FRAME_POINTER */
-	ldr	x21, =dollar_test_default
+	adrp	x23, xfer_table			/* x23 GTM_REG_XFER_TABLE */
+	add	x23, x23, :lo12:xfer_table
+	adrp	x19, frame_pointer			/* X19 REG_FRAME_POINTER */
+	add	x19, x19, :lo12:frame_pointer
+	adrp	x21, dollar_test_default
+	add	x21, x21, :lo12:dollar_test_default
 	ldr	w22, [x21]
-	ldr	x25, =dollar_truth			/* x25 GTM_REG_DOLLAR_TRUTH */
+	adrp	x25, dollar_truth			/* x25 GTM_REG_DOLLAR_TRUTH */
+	add	x25, x25, :lo12:dollar_truth
 	str	w22, [x25]				/* Init $T to $dollar_test_default */
 	ESTABLISH
 
-	ldr	x10, =restart
+	adrp	x10, restart
+	add	x10, x10, :lo12:restart
 	ldr	x10, [x10]
 	blr	x10
 return:
-	ldr	x9, =mumps_status
+	adrp	x9, mumps_status
+	add	x9, x9, :lo12:mumps_status
 	ldr	w0, [x9]
 	mov	sp, x29
 	ldp	x19, x20, [sp]				/* Save registers r19 - r28 */
@@ -74,7 +81,8 @@ ENTRY gtm_ret_code
 	CHKSTKALIGN					/* Verify stack alignment */
 	REVERT
 	bl	op_unwind
-	ldr	x9, =msp
+	adrp	x9, msp
+	add	x9, x9, :lo12:msp
 	ldr	x11, [x9]
 	ldr	x12, [x11]
 	str	x12, [x19]				/* frame_pointer <-- msp */

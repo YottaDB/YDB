@@ -31,7 +31,8 @@ ENTRY op_forintrrpt
 	stp	x29, x30, [sp, #-16]!
 	mov	x29, sp
 	CHKSTKALIGN				/* Verify stack alignment */
-	ldr	x2, =neterr_pending
+	adrp	x2, neterr_pending
+	add	x2, x2, :lo12:neterr_pending
 	ldrb	w9, [x2]
 	cbz	w9, l1
 	bl	outofband_clear

@@ -1,6 +1,6 @@
 ################################################################
 #								#
-# Copyright (c) 2018 YottaDB LLC and/or its subsidiaries.	#
+# Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	#
 # All rights reserved.						#
 #								#
 # Copyright (c) 2018 Stephen L Johnson. All rights reserved.	#
@@ -81,7 +81,8 @@ ENTRY op_extjmp
 	/*
 	 * We have a negative index. Use lnk_proxy as a proxy linkage table.
 	 */
-	ldr	x11, =gtm_threadgbl
+	adrp	x11, gtm_threadgbl
+	add	x11, x11, :lo12:gtm_threadgbl
 	ldr	x11, [x11]					/* x11 contains threadgbl base */
 	ldr	x12, =ggo_lnk_proxy
 	add	x12, x12, x11					/* -> lnk_proxy.rtnhdr_adr */

@@ -3,7 +3,7 @@
 # Copyright (c) 2015 Fidelity National Information 		#
 # Services, Inc. and/or its subsidiaries. All rights reserved.	#
 #								#
-# Copyright (c) 2018 YottaDB LLC and/or its subsidiaries.	#
+# Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	#
 # All rights reserved.						#
 #								#
 # Copyright (c) 2018 Stephen L Johnson. All rights reserved.	#
@@ -45,7 +45,8 @@
 .macro CHKXFREG
 	.ifdef	DEBUG
 	.extern	rts_error
-	ldr	x12, =xfer_table
+	adrp	x12, xfer_table
+	add	x12, x12, :lo12:xfer_table
 	cmp	x12, x23
 	beq	1f
 	/*

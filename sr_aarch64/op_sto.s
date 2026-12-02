@@ -48,10 +48,12 @@ done:
 	ldp	x29, x30, [sp], #16
 	ret
 notdef:
-	ldr	x0, =undef_inhibit
+	adrp	x0, undef_inhibit
+	add	x0, x0, :lo12:undef_inhibit
 	ldrb	w0, [x0]
 	cbz	w0, clab
-	ldr	x1, =literal_null
+	adrp	x1, literal_null
+	add	x1, x1, :lo12:literal_null
 	b	nowdef
 clab:
 	mov	x0, x1

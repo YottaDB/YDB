@@ -37,10 +37,12 @@
 ENTRY op_gettruth
 	ldr	w9, [x25]
 	cbnz	w9, l1
-	ldr	x11, =literal_zero
+	adrp	x11, literal_zero
+	add	x11, x11, :lo12:literal_zero
 	b	l2
 l1:
-	ldr	x11, =literal_one
+	adrp	x11, literal_one
+	add	x11, x11, :lo12:literal_one
 l2:
 	mv_copy	x11, x1, x9, x10, x12, x13
 	ret

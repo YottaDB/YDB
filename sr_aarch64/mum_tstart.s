@@ -35,14 +35,17 @@
 
 ENTRY mum_tstart
 	CHKSTKALIGN				/* Verify stack alignment */
-	ldr	x9, =proc_act_type
+	adrp	x9, proc_act_type
+	add	x9, x9, :lo12:proc_act_type
 	ldrh	w10, [x9]
 	cbz	x10, l1
 	bl	trans_code
 l1:
 	getframe
-	ldr	x23, =xfer_table
-	ldr	x19, =frame_pointer
+	adrp	x23, xfer_table
+	add	x23, x23, :lo12:xfer_table
+	adrp	x19, frame_pointer
+	add	x19, x19, :lo12:frame_pointer
 	/* The bl of dm_start that entered this routine stays on the return stack for the return from this frame, so branch
 	 * to the frame's code instead of using a ret (see SFF_RSB_ENTRY in stack_frame.h).
 	 */
