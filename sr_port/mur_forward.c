@@ -22,7 +22,7 @@
 #include "gtm_ipc.h"
 
 #include <stddef.h> /* for OFFSETOF() macro */
-#include <sys/shm.h>
+#include <sys/mman.h>
 #include <sys/types.h>
 
 #include "min_max.h"
@@ -55,14 +55,12 @@
 #include "relqop.h"
 #include "interlock.h"
 #include "add_inter.h"
-#include "do_shmat.h"
-#include "ipcrmid.h"
 #include "rel_quant.h"
 #include "wcs_timer_start.h"
 #include "gds_rundown.h"
 #include "wcs_clean_dbsync.h"
 #include "gtmcrypt.h"
-#include "hugetlbfs_overrides.h"
+#include "eintr_wrappers.h"
 #ifdef DEBUG
 #include "is_proc_alive.h"
 #endif
@@ -169,8 +167,10 @@ int	mur_forward_multi_proc_init(reg_ctl_list *rctl)
 	multi_proc_shm_hdr_t	*mp_hdr;	/* Pointer to "multi_proc_shm_hdr_t" structure in shared memory */
 	shm_forw_multi_t	*ptr, *ptr_top;
 	que_ent_ptr_t		que_head;
-	shm_reg_ctl_t		*shm_rctl;
+	shm_reg_ctl_t		*shm_rctl, *shm_rctl_top;
 	reg_ctl_list		*rctl_top;
+	int			fd, save_errno;
+	char			errstr[256];
 
 	/* Note: "rctl" is unused. But cannot avoid passing it since "gtm_multi_proc" expects something */
 	mp_hdr = multi_proc_shm_hdr;
@@ -184,7 +184,32 @@ int	mur_forward_multi_proc_init(reg_ctl_list *rctl)
 	shm_rctl = (shm_reg_ctl_t *)ptr;
 	mur_shm_hdr->shm_rctl_start = shm_rctl;
 	for (rctl = mur_ctl, rctl_top = mur_ctl + murgbl.reg_total; rctl < rctl_top; rctl++, shm_rctl++)
-		shm_rctl->jnlext_shmid = INVALID_SHMID;
+	{
+		shm_rctl->jnlext_memfd = FD_INVALID;
+		shm_rctl->jnlext_shm_size = 0;
+	}
+	/* Create the file through which the child process that owns a region passes the key information about the journal
+	 * extract files of the region to this (parent) process. This is done before the child processes are forked so they
+	 * inherit the file descriptors. This process keeps the files open until "mur_merge_sort_extfmt" maps them, so the
+	 * data written by a child process stays after the child process exits. MFD_CLOEXEC keeps the files out of any
+	 * program that a process executes.
+	 */
+	shm_rctl = mur_shm_hdr->shm_rctl_start;
+	for (shm_rctl_top = shm_rctl + murgbl.reg_total; shm_rctl < shm_rctl_top; shm_rctl++)
+	{
+		fd = memfd_create("ydb_mur_jnlext", MFD_CLOEXEC);
+		if (FD_INVALID == fd)
+		{
+			save_errno = errno;
+			SNPRINTF(errstr, SIZEOF(errstr), "memfd_create() : region # %d",
+								(int)(shm_rctl - mur_shm_hdr->shm_rctl_start));
+			gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_SYSCALL, 5, LEN_AND_STR(errstr), CALLFROM, save_errno);
+			return -1;	/* "gtm_multi_proc" forks no child process, and "mur_merge_sort_extfmt" closes the
+					 * files created so far.
+					 */
+		}
+		shm_rctl->jnlext_memfd = fd;
+	}
 	return 0;
 }
 
@@ -213,7 +238,7 @@ int	mur_forward_multi_proc(reg_ctl_list *rctl)
 	size_t			shm_size, reccnt, copy_size;
 	int4			*size_ptr;
 	char			*shmPtr; /* not using "shm_ptr" since it is already used in an AIX include file */
-	int			shmid;
+	int			rc;
 	multi_proc_shm_hdr_t	*mp_hdr;	/* Pointer to "multi_proc_shm_hdr_t" structure in shared memory */
 	DCL_THREADGBL_ACCESS;
 
@@ -771,10 +796,10 @@ finish:
 				shm_rctl->jnlext_list_size[recstat] = *size_ptr;
 				reccnt += *size_ptr;
 			}
-			assert(INVALID_SHMID == shm_rctl->jnlext_shmid);
+			assert(0 == shm_rctl->jnlext_shm_size);
 			shm_size = reccnt * SIZEOF(jnlext_multi_t);
 			/* If we are quitting because of an abnormal status OR a forced signal to terminate
-			 * OR if the parent is dead (kill -9) don't bother creating shmid to communicate back with parent.
+			 * OR if the parent is dead (kill -9) don't bother writing the data to communicate back with parent.
 			 */
 			if (mp_hdr->parent_pid != getppid())
 			{
@@ -784,33 +809,27 @@ finish:
 			}
 			if ((SS_NORMAL == status) && shm_size)
 			{
-				shmid = gtm_shmget(IPC_PRIVATE, shm_size, 0600 | IPC_CREAT, TRUE,
-									DATABASE_FILE, (char*)rctl->gd->dyn.addr->fname);
-				if (-1 == shmid)
+				FTRUNCATE(shm_rctl->jnlext_memfd, shm_size, rc);
+				if (-1 == rc)
 				{
 					save_errno = errno;
-					SNPRINTF(errstr, SIZEOF(errstr),
-						"shmget() : shmsize=0x%llx", (unsigned long long)shm_size);
+					SNPRINTF(errstr, SIZEOF(errstr), "ftruncate() : fd=%d size=0x%llx",
+						shm_rctl->jnlext_memfd, (unsigned long long)shm_size);
 					MUR_SET_MULTI_PROC_KEY(rctl, multi_proc_key);	/* to print region name prefix */
 					RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(8)
 						ERR_SYSCALL, 5, LEN_AND_STR(errstr), CALLFROM, save_errno);
 				}
-				shmPtr = (char *)do_shmat(shmid, 0, 0);
-				if (-1 == (sm_long_t)shmPtr)
+				shmPtr = (char *)mmap(NULL, shm_size, PROT_READ | PROT_WRITE, MAP_SHARED,
+										shm_rctl->jnlext_memfd, 0);
+				if (MAP_FAILED == shmPtr)
 				{
 					save_errno = errno;
-					/* The id of the segment is not yet in "shm_rctl->jnlext_shmid", so the parent would not
-					 * remove the segment. Remove it here, as no other process knows about it.
-					 */
-					shm_rmid(shmid);
-					SNPRINTF(errstr, SIZEOF(errstr),
-						"shmat() : shmid=%d shmsize=0x%llx", shmid, (unsigned long long)shm_size);
+					SNPRINTF(errstr, SIZEOF(errstr), "mmap() : fd=%d size=0x%llx",
+						shm_rctl->jnlext_memfd, (unsigned long long)shm_size);
 					MUR_SET_MULTI_PROC_KEY(rctl, multi_proc_key);	/* to print region name prefix */
 					RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(8)
 						ERR_SYSCALL, 5, LEN_AND_STR(errstr), CALLFROM, save_errno);
 				}
-				shm_rctl->jnlext_shmid = shmid;
-				shm_rctl->jnlext_shm_size = shm_size;
 				for (size_ptr = &rctl->jnlext_multi_list_size[0], recstat = 0;
 									recstat < TOT_EXTR_TYPES;
 										recstat++, size_ptr++)
@@ -824,6 +843,8 @@ finish:
 						shmPtr += copy_size;
 					}
 				}
+				/* Tell the parent the size only once the data is complete in the file */
+				shm_rctl->jnlext_shm_size = reccnt * SIZEOF(jnlext_multi_t);
 			}
 		}
 	}

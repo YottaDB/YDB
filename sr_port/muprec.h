@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2023 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -782,17 +782,23 @@ typedef struct shm_forw_multi_struct {
 typedef struct {
 	shm_forw_multi_t	*shm_forw_multi;	/* "shm_forw_multi" structure that this region (and process) is stuck on */
 	seq_num			consist_jnl_seqno;	/* murgbl.consist_jnl_seqno of the pid that owns this region */
-	size_t			jnlext_shm_size;	/* size of shared memory corresponding to "jnlext_shmid" */
+	size_t			jnlext_shm_size;	/* size of the data in the "jnlext_memfd" file. 0 if the process that owns
+							 * this region wrote no data there.
+							 */
 	pid_t			owning_pid;		/* pid that owns this region */
 	int			err_cnt;		/* murgbl.err_cnt of the pid that owns this region */
 	int			wrn_count;		/* murgbl.wrn_count of the pid that owns this region */
 	boolean_t		extr_file_created[TOT_EXTR_TYPES];
-	int			jnlext_shmid;		/* shared memory id containing key information about the generated journal
-							 * extract file for each region which needs to be later merged by parent.
+	int			jnlext_memfd;		/* file descriptor of an anonymous memory file (memfd_create) that the
+							 * parent creates before forking the child processes. The child process that
+							 * owns this region writes into the file the key information about the
+							 * journal extract files of this region, which the parent later merges.
+							 * The system frees the file when the last process that has the file open
+							 * or mapped closes the file or exits, so nothing is left if a process dies.
 							 */
 	int4			jnlext_list_size[TOT_EXTR_TYPES];/* Copy of "rctl->jnlext_multi_list_size" per type of extract
 								  * file per region. Total of all these sizes
-								  * is the size of the shmid corresponding to "jnlext_shmid".
+								  * is the size of the data in "jnlext_memfd".
 								  */
 } shm_reg_ctl_t;
 

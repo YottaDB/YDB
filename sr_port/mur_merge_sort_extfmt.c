@@ -15,6 +15,8 @@
 
 #include "mdef.h"
 
+#include <sys/mman.h>
+
 #include "gtm_string.h"
 #include "gtm_stdio.h"
 
@@ -31,10 +33,8 @@
 #include "hashtab_mname.h"	/* needed for muprec.h */
 #include "muprec.h"
 #include "gtm_multi_proc.h"
-#include "do_shmat.h"
 #include "gtmio.h"
 #include "eintr_wrappers.h"
-#include "ipcrmid.h"
 #include "interlock.h"
 #include "gtm_rename.h"
 
@@ -278,7 +278,7 @@ int mur_merge_sort_extfmt(void)
 	gd_region		*reg;
 	int			*max_index, *next_index, index, nxtindex, size;
 	int			buffsize, extr_fn_len;
-	int			shmid, rc, save_errno;
+	int			rc, save_errno;
 	int			tmplen, i;
 	int4			*size_ptr;
 	jext_heap_elem_t	*heap, htmp;
@@ -286,7 +286,7 @@ int mur_merge_sort_extfmt(void)
 	jnlext_multi_t		*shm_ptr;
 	reg_ctl_list		*rctl_start, *rctl, *rctl_top;
 	shm_reg_ctl_t		*shm_rctl;
-	size_t			jm_size, ret_size;
+	size_t			jm_size, ret_size, shm_size;
 	uint4			status;
 	multi_proc_shm_hdr_t	*mp_hdr;	/* Pointer to "multi_proc_shm_hdr_t" structure in shared memory */
 
@@ -307,7 +307,7 @@ int mur_merge_sort_extfmt(void)
 	{
 		assert(!single_reg);
 		/* Note down individual extract file information first in a region loop.
-		 * Attach to shmids in a separate loop that way if we encounter an error in shmat
+		 * Map the files written by the child processes in a separate loop that way if we encounter an error in mmap
 		 * midway in the region loop, we can at cleanup the extract files of ALL regions before returning.
 		 */
 		for (rctl = rctl_start, shm_rctl = mur_shm_hdr->shm_rctl_start; rctl < rctl_top; rctl++, shm_rctl++)
@@ -370,35 +370,20 @@ int mur_merge_sort_extfmt(void)
 		}
 		for (rctl = rctl_start, shm_rctl = mur_shm_hdr->shm_rctl_start; rctl < rctl_top; rctl++, shm_rctl++)
 		{
-			shmid = shm_rctl->jnlext_shmid;
-			if (INVALID_SHMID != shmid)
+			shm_size = shm_rctl->jnlext_shm_size;
+			if (shm_size)
 			{
-				shm_ptr = (jnlext_multi_t *)do_shmat(shmid, 0, 0);
-				if (-1 == (sm_long_t)shm_ptr)
+				shm_ptr = (jnlext_multi_t *)mmap(NULL, shm_size, PROT_READ | PROT_WRITE, MAP_SHARED,
+										shm_rctl->jnlext_memfd, 0);
+				if (MAP_FAILED == (void *)shm_ptr)
 				{
 					save_errno = errno;
-					SNPRINTF(errstr, SIZEOF(errstr), "shmat() : shmid=%d shmsize=0x%llx",
-								shmid, (unsigned long long)shm_rctl->jnlext_shm_size);
+					SNPRINTF(errstr, SIZEOF(errstr), "mmap() : fd=%d size=0x%llx",
+								shm_rctl->jnlext_memfd, (unsigned long long)shm_size);
 					gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(8)
 								ERR_SYSCALL, 5, LEN_AND_STR(errstr), CALLFROM, save_errno);
 					goto cleanup;
 				}
-				/* The child process that created the segment has exited, so this process is the only one
-				 * attached. Mark the segment for removal now, so that the system removes the segment when
-				 * this process detaches or exits, however this process ends. If this process were killed
-				 * before the "shm_rmid" at the end of this function, no process would know the id of the
-				 * segment any more. Clear the id so that the end of this function does not remove the
-				 * segment again.
-				 */
-				if (0 != shm_rmid(shmid))
-				{
-					save_errno = errno;
-					SNPRINTF(errstr, SIZEOF(errstr), "shm_rmid() : shmid=%d", shmid);
-					gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(8)
-								ERR_SYSCALL, 5, LEN_AND_STR(errstr), CALLFROM, save_errno);
-					goto cleanup;
-				}
-				shm_rctl->jnlext_shmid = INVALID_SHMID;
 			} else
 				shm_ptr = NULL;
 			for (size_ptr = &shm_rctl->jnlext_list_size[0], recstat = 0;
@@ -644,19 +629,20 @@ cleanup:
 		}
 	}
 	if (multi_proc_in_use)
-	{	/* Cleanup shmids used to communicate between parent and child processes */
+	{	/* Close the files used to communicate between parent and child processes. A mapping made above stays usable
+		 * after the close, and the system frees each file once the file is neither open nor mapped by any process.
+		 */
 		shm_rctl = mur_shm_hdr->shm_rctl_start;
 		for (rctl = rctl_start; rctl < rctl_top; rctl++, shm_rctl++)
 		{
-			shmid = shm_rctl->jnlext_shmid;
-			if (INVALID_SHMID == shmid)
+			if (FD_INVALID == shm_rctl->jnlext_memfd)
 				continue;
-			rc = shm_rmid(shmid);
+			CLOSEFILE_RESET(shm_rctl->jnlext_memfd, rc);	/* resets "shm_rctl->jnlext_memfd" to FD_INVALID */
 			if (0 != rc)
 			{
 				assert(FALSE);
 				save_errno = errno;
-				SNPRINTF(errstr, SIZEOF(errstr), "shm_rmid() : shmid=%d", shmid);
+				SNPRINTF(errstr, SIZEOF(errstr), "close() : memfd");
 				gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(8)
 							ERR_SYSCALL, 5, LEN_AND_STR(errstr), CALLFROM, save_errno);
 			}
