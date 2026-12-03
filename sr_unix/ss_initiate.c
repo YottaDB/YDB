@@ -209,14 +209,21 @@ void	ss_initiate_call_on_signal(void)
  * and the shadow file and the snapshot shared memory stay. Until "ss_initiate" records them in the snapshot area of the
  * database shared memory, only the snapshot context of this process knows them, so neither "gds_rundown" nor MUPIP RUNDOWN
  * removes them. "call_on_signal" is reset as well, as "ss_initiate_call_on_signal" needs the snapshot context that this
- * releases. A snapshot that "ss_initiate" set up completely (SNAPSHOT_INIT_DONE) is left to the caller and to "gds_rundown".
+ * releases. Only a snapshot context in a state that "ss_initiate" sets before it completes (BEFORE_SHADOW_FIL_CREAT through
+ * AFTER_SHM_CREAT) is released. A snapshot that "ss_initiate" set up completely (SNAPSHOT_INIT_DONE) is left to the caller
+ * and to "gds_rundown". The default context that the database open allocates for every region (SNAPSHOT_NOT_INITED) is
+ * left too, as no "ss_initiate" ran on the region, and "ss_release" does not handle that state.
  */
 void	ss_initiate_error_cleanup(void)
 {
 	sgmnt_addrs		*csa;
+	ss_proc_status		cur_state;
 
 	csa = &FILE_INFO(gv_cur_region)->s_addrs;
-	if ((NULL == csa->ss_ctx) || (SNAPSHOT_INIT_DONE == csa->ss_ctx->cur_state))
+	if (NULL == csa->ss_ctx)
+		return;
+	cur_state = csa->ss_ctx->cur_state;
+	if ((BEFORE_SHADOW_FIL_CREAT > cur_state) || (AFTER_SHM_CREAT < cur_state))
 		return;
 	assert(cs_addrs == csa);	/* "ss_release" works on "cs_addrs" */
 	if (ss_initiate_kills_inhibited)
