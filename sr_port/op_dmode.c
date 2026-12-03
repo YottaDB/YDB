@@ -39,8 +39,6 @@
 #include "deferred_events_queue.h"
 #include "noprincio_if_needed_inline.h"
 
-#define	DIRECTMODESTR	"DIRECT MODE (any TP RESTART will fail)"
-
 GBLREF	boolean_t	hup_on, prin_dm_io, prin_in_dev_failure, prin_out_dev_failure;
 GBLREF	int		exi_condition;
 GBLREF	io_pair		io_curr_device, io_std_device;
@@ -103,8 +101,9 @@ void	op_dmode(void)
 		tt_ptr = (d_tt_struct *)io_curr_device.in->dev_sp;
 	else
 		tt_ptr = NULL;
-	if (!prin_out_dev_failure && (!tt_ptr || !tt_ptr->mupintr))
+	if (!prin_out_dev_failure && (!tt_ptr || !io_curr_device.in->mupintr))
 		op_wteol(1);
+	TPTIMEOUT_CHECK_EXPIRY;
 	TPNOTACID_CHECK(DIRECTMODESTR);
 	if (io_curr_device.in->type == tt)
 	{

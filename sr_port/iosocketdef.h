@@ -475,7 +475,6 @@ typedef struct socket_interrupt_type
 typedef struct d_socket_struct_type
 {
 	socket_interrupt		sock_save_state;		/* Saved state of interrupted IO */
-	boolean_t                     	mupintr;			/* We were mupip interrupted */
 	int4				current_socket;			/* current socket index */
 	int4				n_socket;			/* number of sockets	*/
 	uint4				waitcycle;			/* count waits */

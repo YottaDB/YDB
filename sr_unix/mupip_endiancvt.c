@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2006-2024 Fidelity National Information	*
+ * Copyright (c) 2006-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -90,6 +90,9 @@ error_def(ERR_TEXT);
 #define DBCREATE		"database creation in progress"
 #define DBCORRUPT		"the database is corrupted"
 #define GTCMSERVERACTIVE	"a GT.CM server accessing the database"
+#define INVKEY			"invalid key data"
+#define INVBSIZ			"invalid block size"
+#define INVRECLEN		"invalid record length"
 #define KILLINPROG		"kills in progress"
 #define NOTCURRDBFORMAT		"database format is not the current version"
 #define NOTCURRMDBFORMAT	"minor database format is not the current version"
@@ -141,12 +144,13 @@ void		endian_header(sgmnt_data *new, sgmnt_data *old, boolean_t new_is_native);
 void		v6_endian_header(v6_sgmnt_data *new, v6_sgmnt_data *old, boolean_t new_is_native);
 int4		endian_process(endian_info *info, sgmnt_data *new_data, sgmnt_data *old_data, boolean_t override_specified);
 void		endian_cvt_blk_hdr(blk_hdr_ptr_t blkhdr, boolean_t new_is_native, boolean_t make_empty);
-void		endian_cvt_blk_recs(endian_info *info, char *new_block, blk_hdr_ptr_t blkhdr, block_id blknum);
+boolean_t	endian_cvt_blk_recs(endian_info *info, char *new_block, blk_hdr_ptr_t blkhdr, block_id blknum,
+					block_id *err_blk, const char **err_msg);
 char		*endian_read_dbblk(endian_info *info, block_id blk_to_get);
-void		endian_find_key(endian_info *info, end_gv_key *gv_key, char *rec_p, int rec_len,
+boolean_t	endian_find_key(endian_info *info, end_gv_key *gv_key, char *rec_p, int rec_len,
 		                int blk_levl, boolean_t long_blk_id);
 boolean_t	endian_match_key(end_gv_key *gv_key1, int blk_levl, end_gv_key *key2);
-block_id	endian_find_dtblk(endian_info *info, end_gv_key *gv_key);
+block_id	endian_find_dtblk(endian_info *info, end_gv_key *gv_key, block_id *err_blk, const char **err_msg);
 
 /* If we acquired standalone access, we need to release it before we exit. Ideally, mupip_exit_handler should take care of doing
  * it. But, since we free up memory allocated to gv_cur_region before exiting out of this module. An alternative would be to free
@@ -1183,10 +1187,11 @@ int4	endian_process(endian_info *info, sgmnt_data *new_data, sgmnt_data *old_dat
 	*/
 	blk_hdr_ptr_t	bp_new, bp_native, bp_old;
 	block_id	blk_num, totblks, last_blk_written, mm_offset,
-			lbm_done, busy_done, recycled_done, free_done, lbmap_cnt;
+			lbm_done, busy_done, recycled_done, free_done, lbmap_cnt, err_blk;
 	boolean_t	new_is_native;
 	boolean_t	blk_needs_encryption, non_null_iv, use_old_key, use_new_key;
 	char		*blk_buff[2], *lbmap_buff[2], *errptr;
+	const char	*err_msg;
 	int		save_errno, bsize, lbm_status;
 	int		buff_native, buff_old, buff_new;
 	int		lm_offset;
@@ -1348,7 +1353,26 @@ int4	endian_process(endian_info *info, sgmnt_data *new_data, sgmnt_data *old_dat
 				}
 				if (!new_is_native)
 					endian_cvt_blk_hdr(bp_new, new_is_native, BLK_RECYCLED == lbm_status);
-				endian_cvt_blk_recs(info, (char *)bp_new, bp_native, blk_num);
+badbsiz:			if (bp_native->bsiz > bsize)
+				{ /* bd9a6e57-911c-4ecd-8d21-722eddbeacce */
+					free(blk_buff[0]);
+					free(lbmap_buff[0]);
+					free(blk_buff[1]);
+					free(lbmap_buff[1]);
+					util_out_print("Error writing block !UL due to !AD", TRUE, err_blk, STRLEN(INVBSIZ),
+							INVBSIZ);
+					return ERR_MUNOFINISH;
+				}
+				if (!(endian_cvt_blk_recs(info, (char *)bp_new, bp_native, blk_num, &err_blk, &err_msg)))
+				{	/* endian_cvt_blk_recs() returns false when there is an error to report. */
+					free(blk_buff[0]);
+					free(lbmap_buff[0]);
+					free(blk_buff[1]);
+					free(lbmap_buff[1]);
+					util_out_print("Error writing block !UL due to !AD", TRUE, err_blk, STRLEN(err_msg),
+							err_msg);
+					return ERR_MUNOFINISH;
+				}
 				if (blk_needs_encryption && (use_new_key || use_old_key))
 				{	/* Now that we have both the block header and the records in the right endianness,
 					 * both stored in blk_buff[bp_new], we proceed to reencrypt the data in place.
@@ -1430,6 +1454,8 @@ int4	endian_process(endian_info *info, sgmnt_data *new_data, sgmnt_data *old_dat
 		info->dtblk.dtrbuff = NULL;
 	}
 	return 0;
+	assertpro(FALSE); /* Ensure we never reach the goto below. */
+	goto badbsiz; /* This suppresses the compiler warning about an unused label. */
 }
 
 void endian_cvt_blk_hdr(blk_hdr_ptr_t blkhdr, boolean_t new_is_native, boolean_t make_empty)
@@ -1563,7 +1589,7 @@ char *endian_read_dbblk(endian_info *info, block_id blk_to_get)
 	return buff;
 }
 
-void endian_find_key(endian_info *info, end_gv_key *targ_gv_key, char *rec_p, int rec_len, int blk_levl, boolean_t long_blk_id)
+boolean_t endian_find_key(endian_info *info, end_gv_key *targ_gv_key, char *rec_p, int rec_len, int blk_levl, boolean_t long_blk_id)
 {	/* find the key for the record and set targ_gv_key */
 	char		*rec_key;
 	int		cmpc;
@@ -1573,7 +1599,7 @@ void endian_find_key(endian_info *info, end_gv_key *targ_gv_key, char *rec_p, in
 	if (bstar_rec_size(long_blk_id) == rec_len && 0 < blk_levl)
 	{	/* no key for star key records */
 		targ_gv_key->end = 0;
-		return;
+		return TRUE;
 	}
 	cmpc = EVAL_CMPC((rec_hdr_ptr_t)rec_p);
 	targ_key = targ_gv_key->key + cmpc;
@@ -1581,20 +1607,31 @@ void endian_find_key(endian_info *info, end_gv_key *targ_gv_key, char *rec_p, in
 	while (TRUE)
 	{
 		for (; *rec_key; ++targ_key, ++rec_key)
+		{	
+interactkey:
+			if (targ_key >= (targ_gv_key->key + (MAX_KEY_SZ + 1)))
+				return FALSE;
 			*targ_key = *rec_key;
+		}
 		if (0 == *(rec_key + 1))
 		{	/* end of key since two nulls */
+			if (targ_key > (targ_gv_key->key + (MAX_KEY_SZ - 1)))	/* Two bytes must remain. */
+				return FALSE;
 			*targ_key++ = 0;	/* end the target key */
 			*targ_key = 0;		/* with two as well */
 			targ_gv_key->end = (unsigned int)(targ_key - targ_gv_key->key);
 			break;
 		}
 		/* Else, copy subscript separator char and keep scanning */
+		if (targ_key >= (targ_gv_key->key + (MAX_KEY_SZ + 1)))	/* One byte must remain. */
+			return FALSE;
 		*targ_key++ = *rec_key++;
 		assert((rec_key - rec_p) < rec_len);
 	}
 	assert(cmpc <= targ_gv_key->end);
-	return;
+	return TRUE;
+	assertpro(FALSE); /* Ensure we never reach the goto below. */
+	goto interactkey; /* This suppresses the compiler warning about an unused label. */
 }
 
 boolean_t	endian_match_key(end_gv_key *gv_key1, int blk_levl, end_gv_key *gv_key2)
@@ -1626,7 +1663,7 @@ boolean_t	endian_match_key(end_gv_key *gv_key1, int blk_levl, end_gv_key *gv_key
    attempt is made at efficiency other than caching the DT root block
    since it is the start of all searches.
    */
-block_id	endian_find_dtblk(endian_info *info, end_gv_key *gv_key)
+block_id	endian_find_dtblk(endian_info *info, end_gv_key *gv_key, block_id *err_blk, const char **err_msg)
 {
 	block_id	blk_to_get, blk_ptr;
 	block_id_32	temp_32_id;
@@ -1648,6 +1685,12 @@ block_id	endian_find_dtblk(endian_info *info, end_gv_key *gv_key)
 	blk_is_native = info->dtblk.dtrnative;
 	while (TRUE)
 	{
+badbsizdt:	if (((blk_hdr_ptr_t)buff)->bsiz > info->bsize) /* bd9a6e57-911c-4ecd-8d21-722eddbeacce */
+		{ /* indicate to caller bad bsiz in block */
+				*err_blk = blk_to_get;
+				*err_msg = INVBSIZ;
+				return -2;
+		}
 		blk_top = buff + ((blk_hdr_ptr_t)buff)->bsiz;
 		blk_levl = ((blk_hdr_ptr_t)buff)->levl;
 		long_blk_id = IS_64_BLK_ID(buff);
@@ -1681,7 +1724,12 @@ block_id	endian_find_dtblk(endian_info *info, end_gv_key *gv_key)
 				blk_to_get = blk_ptr;
 				break;
 			}
-			endian_find_key(info, &found_gv_key, rec_p, rec_len, blk_levl, long_blk_id);
+			if (!(endian_find_key(info, &found_gv_key, rec_p, rec_len, blk_levl, long_blk_id)))
+			{
+				*err_blk = blk_to_get;
+				*err_msg = INVKEY;
+				return -2;
+			}
 			if (endian_match_key(&found_gv_key, blk_levl, gv_key))
 			{
 				if (0 == blk_levl)
@@ -1715,9 +1763,12 @@ block_id	endian_find_dtblk(endian_info *info, end_gv_key *gv_key)
 			return -1;
 		blk_is_native = info->dtblk.native;
 	}
+	assertpro(FALSE); /* Ensure we never reach the goto below. */
+	goto badbsizdt; /* This suppresses the compiler warning about an unused label. */
 }
 
-void endian_cvt_blk_recs(endian_info *info, char *new_block, blk_hdr_ptr_t blkhdr, block_id blknum)
+boolean_t endian_cvt_blk_recs(endian_info *info, char *new_block, blk_hdr_ptr_t blkhdr,
+				block_id blknum, block_id *err_blk, const char **err_msg)
 {	/* convert records in new_block, could be data, index, or directory
 	   use converted header fields from blkhdr which is in native format */
 	block_id	ptr2blk, ptr2blk_swap, dtblk;
@@ -1734,11 +1785,13 @@ void endian_cvt_blk_recs(endian_info *info, char *new_block, blk_hdr_ptr_t blkhd
 	unsigned char	*rec1_ptr, *rec2_ptr, *blk_top, *key_top;
 
 	if (SIZEOF(v15_blk_hdr) <= blkhdr->bver)
-		return;		/* pre V5 version so ignore records */
+		return TRUE;	/* pre V5 version so ignore records */
 	new_is_native = !info->endian_native;
 	blk_levl = blkhdr->levl;
 	long_blk_id = IS_64_BLK_ID(blkhdr);
 	blk_id_sz = SIZEOF_BLK_ID(long_blk_id);
+	/* bsiz has already been validated by caller */
+	/* bd9a6e57-911c-4ecd-8d21-722eddbeacce */
 	blk_top = (unsigned char *)new_block + blkhdr->bsiz;
 	rec1_ptr = (unsigned char *)new_block + SIZEOF(blk_hdr);
 	GET_USHORT(us_rec_len, &((rec_hdr *)rec1_ptr)->rsiz);
@@ -1817,11 +1870,17 @@ void endian_cvt_blk_recs(endian_info *info, char *new_block, blk_hdr_ptr_t blkhd
 			{	/* might be a pointer so need to check the hard way */
 				gv_key.key = rec1_ptr + SIZEOF(rec_hdr);
 				gv_key.top = gv_key.end = gv_key.gvn_len = (unsigned int)(key_top - gv_key.key - 1);
-				dtblk = endian_find_dtblk(info, &gv_key);
-				if (dtblk != blknum)
-					have_gvtleaf = TRUE;	/* blknum is not DT level 0 */
-				else
+				dtblk = endian_find_dtblk(info, &gv_key, err_blk, err_msg);
+				if (dtblk == blknum)
 					have_gvtleaf = FALSE;	/* DT level 0 has pointers */
+				else if (-2 == dtblk)
+				{	/* The only cases where we return -2 instead of -1 when 'dtblk != blknum' from
+					 * endian_find_dtblk are when we encountered an invalid key data or invalid block size
+					 * so return false here to signal the need for relevant cleanup in endian_process.
+					 */
+					return FALSE;
+				} else
+					have_gvtleaf = TRUE;	/* blknum is not DT level 0 */
 			} else	/* points after last block so not a block_id */
 				have_gvtleaf = TRUE;		/* gdsblk_gvtleaf should be data */
 		} else
@@ -1829,10 +1888,25 @@ void endian_cvt_blk_recs(endian_info *info, char *new_block, blk_hdr_ptr_t blkhd
 	}
 	for (; rec1_ptr < blk_top; rec1_ptr += rec1_len)
 	{
+		/* bd9a6e57-911c-4ecd-8d21-722eddbeacce */
+		/* rec1_ptr points to next record to process. Is its record header within the block buffer? */
+badrechdr:	if ((rec1_ptr + SIZEOF(rec_hdr)) > blk_top)
+		{
+			*err_blk = blknum;
+			*err_msg = INVRECLEN;
+			return FALSE;
+		}
 		GET_USHORT(us_rec_len, &((rec_hdr *)rec1_ptr)->rsiz);
 		us_rec_len_swap = GTM_BYTESWAP_16(us_rec_len);
 		PUT_USHORT(&((rec_hdr *)rec1_ptr)->rsiz, us_rec_len_swap);
 		rec1_len = new_is_native ? us_rec_len_swap : us_rec_len;
+		/* Is the record length both sufficient for the record header and also within the block buffer? */
+badreclen:	if ((SIZEOF(rec_hdr) > rec1_len) || ((rec1_ptr + rec1_len) > blk_top))
+		{
+			*err_blk = blknum;
+			*err_msg = INVRECLEN;
+			return FALSE;
+		}
 		/* leave cmpc and cmpc2 bytes alone */
 		if (!have_gvtleaf)
 		{	/* fix up pointers as well */
@@ -1844,7 +1918,16 @@ void endian_cvt_blk_recs(endian_info *info, char *new_block, blk_hdr_ptr_t blkhd
 						break;		/* 2 nulls is end of subscripts */
 			} else
 				assert((key_top + blk_id_sz == blk_top) || blk_levl);	/* must be last if not leaf */
+			/* GVT index blocks and DT data blocks both have blockids in their record's payloads.
+			 * Is the record length sufficient to contain the whole record (including the blockid)?
+			 */
 			assert((key_top + blk_id_sz) <= (rec1_ptr + rec1_len));
+badreclen2:		if ((key_top + blk_id_sz) > (rec1_ptr + rec1_len))
+			{
+				*err_blk = blknum;
+				*err_msg = INVRECLEN;
+				return FALSE;
+			}
 			if(long_blk_id)
 			{
 				GET_BLK_ID_64(ptr2blk, key_top);
@@ -1867,4 +1950,9 @@ void endian_cvt_blk_recs(endian_info *info, char *new_block, blk_hdr_ptr_t blkhd
 #endif
 		}
 	}
+	return TRUE;
+	assertpro(FALSE); /* We should never reach here */
+	goto badrechdr;	/* Suppress compiler warning about unused label */
+	goto badreclen;	/* Suppress compiler warning about unused label */
+	goto badreclen2; /* Suppress compiler warning about unused label */
 }

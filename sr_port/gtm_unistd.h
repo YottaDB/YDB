@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2022 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -21,6 +21,7 @@
 #define CHDIR		chdir
 #define CHOWN		chown
 #define FCHOWN		fchown
+#define LCHOWN		lchown
 
 /* Usual convention is to uppercase the system function in the GT.M macro wrapper. But in this case, we want to macro-wrap
  * the _exit() function. _EXIT is ruled out because names starting with _ are reserved for system functions.

@@ -69,7 +69,7 @@ GBLREF	boolean_t		muint_fast, ointeg_this_reg, online_specified;
 GBLREF	gd_region		*gv_cur_region;
 GBLREF	uint4			process_id;
 GBLREF	uint4			pstarttime;
-GBLREF 	void			(*call_on_signal)();
+GBLREF 	void			(*call_on_signal)(int);
 #ifdef DEBUG_ONLY
 GBLREF	int			process_exiting;
 #endif
@@ -174,7 +174,7 @@ ZOS_ONLY(error_def(ERR_TEXT);)
  * gets interrupted by a MUPIP STOP or other interruptible signals. In such cases, information would not have been transferred to
  * database shared memory and hence gds_rundown cannot do the cleanup.
  */
-void	ss_initiate_call_on_signal(void)
+void	ss_initiate_call_on_signal(int sig)
 {
 	sgmnt_addrs		*csa;
 

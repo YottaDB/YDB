@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2023 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -61,8 +61,9 @@ GBLREF	volatile boolean_t	timer_in_handler;
 /* Sync the filehdr (and epoch in the journal file if before imaging). The goal is to sync the database,
  * but if we find us in a situation where we need to block on someone else, then we defer this to the next round.
  */
-void	wcs_clean_dbsync(TID tid, int4 hd_len, sgmnt_addrs **csaptr)
+void	wcs_clean_dbsync(TID tid, int4 hd_len, void *csaptr_vp)
 {
+	sgmnt_addrs		**csaptr = csaptr_vp;
 	boolean_t		dbsync_defer_timer;
 	gd_region		*reg, *save_region;
 	jnl_private_control	*jpc;

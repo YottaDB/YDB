@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2015 Fidelity National Information 		*
+ * Copyright (c) 2015-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -30,5 +30,7 @@ MBSTART {											\
 		RC = pthread_sigmask(FUNC, NEWSET, OLDSET);					\
 	assert(0 == RC);									\
 } MBEND
+
+typedef void (*gtm_siginfo_handler_t)(int sig, siginfo_t *info, void *context);
 
 #endif

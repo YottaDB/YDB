@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2003-2018 Fidelity National Information	*
+ * Copyright (c) 2003-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -39,7 +39,7 @@ LITREF	int	 	extended_ht_sizes[];
 GBLREF	int		*ht_sizes;
 GBLREF 	jnl_gbls_t	jgbl;
 GBLREF	mur_gbls_t	murgbl;
-GBLREF	void		(*call_on_signal)();
+GBLREF	void		(*call_on_signal)(int);
 GBLREF	unsigned char	t_fail_hist[CDB_MAX_TRIES];
 GBLREF	boolean_t	gv_play_duplicate_kills;
 

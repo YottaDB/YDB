@@ -332,7 +332,7 @@ int	iorm_readfl (mval *v, int4 width, int4 msec_timeout) /* timeout in milliseco
 	}
 	zint_restart = FALSE;
 	/* Check if new or resumed read */
-	if (rm_ptr->mupintr)
+	if (io_ptr->mupintr)
 	{	/* We have a pending read restart of some sort */
 		assertpro(pipewhich_invalid != pipeintr->who_saved);      /* Interrupt should never have an invalid save state */
 		/* check we aren't recursing on this device */
@@ -373,7 +373,7 @@ int	iorm_readfl (mval *v, int4 width, int4 msec_timeout) /* timeout in milliseco
 			pipeintr->end_time_valid = FALSE;
 			PIPE_DEBUG(PRINTF("Evidence of an interrupt, but no MV_STENT\n"); DEBUGPIPEFLUSH);
 		}
-		rm_ptr->mupintr = FALSE;
+		io_ptr->mupintr = FALSE;
 		pipeintr->who_saved = pipewhich_invalid;
 	} else
 		pipeintr->end_time_valid = FALSE;
@@ -641,7 +641,7 @@ int	iorm_readfl (mval *v, int4 width, int4 msec_timeout) /* timeout in milliseco
 							}
 							pipeintr->max_bufflen = exp_width;
 							pipeintr->bytes_read = tot_bytes_read;
-							rm_ptr->mupintr = TRUE;
+							io_ptr->mupintr = TRUE;
 							stringpool.free += tot_bytes_read; /* Don't step on our parade in
 											      the interrupt */
 							(TREF(pipefifo_interrupt))++;
@@ -714,7 +714,7 @@ int	iorm_readfl (mval *v, int4 width, int4 msec_timeout) /* timeout in milliseco
 					}
 					pipeintr->max_bufflen = exp_width;
 					pipeintr->bytes_read = tot_bytes_read;
-					rm_ptr->mupintr = TRUE;
+					io_ptr->mupintr = TRUE;
 					stringpool.free += tot_bytes_read;	/* Don't step on our parade in the interrupt */
 					(TREF(pipefifo_interrupt))++;
 					REVERT_GTMIO_CH(&io_curr_device, ch_set);
@@ -859,7 +859,7 @@ int	iorm_readfl (mval *v, int4 width, int4 msec_timeout) /* timeout in milliseco
 										  "%d bytes_count %d\n",
 										  add_bytes, bytes_count);
 									   DEBUGPIPEFLUSH);
-								rm_ptr->mupintr = TRUE;
+								io_ptr->mupintr = TRUE;
 								/* Don't step on our parade in the interrupt */
 								stringpool.free += bytes_count;
 								(TREF(pipefifo_interrupt))++;
@@ -928,7 +928,7 @@ int	iorm_readfl (mval *v, int4 width, int4 msec_timeout) /* timeout in milliseco
 						PIPE_DEBUG(PRINTF("utf2 stream outofband "
 							  "add_bytes %d bytes_count %d\n",
 							  add_bytes, bytes_count); DEBUGPIPEFLUSH);
-						rm_ptr->mupintr = TRUE;
+						io_ptr->mupintr = TRUE;
 						/* Don't step on our parade in the interrupt */
 						stringpool.free += bytes_count;
 						(TREF(pipefifo_interrupt))++;
@@ -1057,7 +1057,7 @@ int	iorm_readfl (mval *v, int4 width, int4 msec_timeout) /* timeout in milliseco
 					/* since nothing read into stringpool.free set pipeintr->bytes_read to zero
 					 as no bytes need to be copied in restart. */
 					pipeintr->bytes_read = 0;
-					rm_ptr->mupintr = TRUE;
+					io_ptr->mupintr = TRUE;
 					(TREF(pipefifo_interrupt))++;
 					REVERT_GTMIO_CH(&io_curr_device, ch_set);
 					async_action(FALSE);
@@ -1255,7 +1255,7 @@ int	iorm_readfl (mval *v, int4 width, int4 msec_timeout) /* timeout in milliseco
 						pipeintr->bytes2read = bytes2read;
 						pipeintr->add_bytes = add_bytes;
 						pipeintr->bytes_count = bytes_count;
-						rm_ptr->mupintr = TRUE;
+						io_ptr->mupintr = TRUE;
 						(TREF(pipefifo_interrupt))++;
 						PIPE_DEBUG(PRINTF(" %d utf1.1 stream outofband\n", pid); DEBUGPIPEFLUSH);
 						REVERT_GTMIO_CH(&io_curr_device, ch_set);
@@ -1383,7 +1383,7 @@ int	iorm_readfl (mval *v, int4 width, int4 msec_timeout) /* timeout in milliseco
 											  char_bytes_read,
 											  add_bytes, bytes_count);
 										   DEBUGPIPEFLUSH);
-									rm_ptr->mupintr = TRUE;
+									io_ptr->mupintr = TRUE;
 									/* Don't step on our parade in the interrupt */
 									stringpool.free += bytes_count;
 									(TREF(pipefifo_interrupt))++;
@@ -1452,7 +1452,7 @@ int	iorm_readfl (mval *v, int4 width, int4 msec_timeout) /* timeout in milliseco
 							PIPE_DEBUG(PRINTF("utf2 stream outofband "
 									  "char_bytes_read %d add_bytes %d bytes_count %d\n",
 									  char_bytes_read, add_bytes, bytes_count); DEBUGPIPEFLUSH);
-							rm_ptr->mupintr = TRUE;
+							io_ptr->mupintr = TRUE;
 							/* Don't step on our parade in the interrupt */
 							stringpool.free += bytes_count;
 							(TREF(pipefifo_interrupt))++;
@@ -2012,7 +2012,7 @@ int	iorm_readfl (mval *v, int4 width, int4 msec_timeout) /* timeout in milliseco
 	}
 	if (follow_timeout)
 		ret = FALSE;
-	assert (FALSE == rm_ptr->mupintr);
+	assert (FALSE == io_ptr->mupintr);
 	REVERT_GTMIO_CH(&io_curr_device, ch_set);
 	return (rm_ptr->is_pipe && out_of_time) ? FALSE : ret;
 }

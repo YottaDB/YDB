@@ -230,7 +230,6 @@ typedef struct
 	boolean_t	no_destroy;	/* true if disk and NO_DESTROY on CLOSE and filedes >= 2*/
 	boolean_t	bom_checked;	/* If disk and UTF8 the bom has been read and bom_num_bytes has been set */
 	pipe_interrupt	pipe_save_state;	/* Saved state of interrupted IO */
-	boolean_t	mupintr;	/* We were mupip interrupted */
 	unsigned int	lastop;		/* Last operation done on file */
 	int		fildes;		/* File descriptor */
 	int		read_fildes;	/* Read file descriptor if it's a pipe and stdout is returned */

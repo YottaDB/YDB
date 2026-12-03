@@ -10,6 +10,9 @@
  *								*
  ****************************************************************/
 
+#ifndef TP_FRAME_H_INCLUDED
+#define TP_FRAME_H_INCLUDED
+
 /* Definitions for implicit_flag passed to op_tstart. Combinations are or'd (or added) to form a bit-mask */
 #define NORMAL_MCODE_TSTART	0	/* Nothing implicit about it - this is what the assembler opp_tstart()
 					 * routines pass.
@@ -59,6 +62,13 @@
 
 /* tp_var_struct moved to lv_val.h for include heirarchy purposes */
 
+/* ts_pos: mpc + routine header of the last TSTART performed; provides "tspos" in messages */
+typedef struct ts_pos_struct
+{
+	unsigned char		*mpc;
+	struct rhead_struct	*rvector;
+} ts_pos;
+
 typedef struct tp_frame_struct
 {
 	unsigned int			serial : 1;
@@ -81,8 +91,8 @@ typedef struct tp_frame_struct
 	unsigned int			implicit_trigger : 1;	/* The implicit tstart is for a trigger which means some minor
 								 * deviations in dealing with TP restarts in some circumstances.
 								 */
-	unsigned int			filler : 24;
-	unsigned char 			*restart_pc;
+	struct rhead_struct		*rvector;
+	unsigned char			*restart_pc;
 	struct stack_frame_struct	*fp;
 	struct mv_stent_struct		*mvc;
 	struct gv_namehead_struct	*orig_gv_target; /* saved/restored only for OUTERMOST tstart */
@@ -98,3 +108,5 @@ typedef struct tp_frame_struct
 	unsigned char			*restart_ctxt;
 	struct lv_val_struct		*active_lv;	/* saved/restored only for OUTERMOST tstart */
 } tp_frame;
+
+#endif

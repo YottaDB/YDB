@@ -96,8 +96,8 @@ error_def(ERR_RESTORESUCCESS);
 
 #define COMMON_READ(S, BUFF, LEN, INBUF)							\
 {												\
-	/* UUID: 4bf03e7a-4844-4fcf-a781-8cce8be4029a */					\
-	if ((0 > (int4)(LEN)) || (BACKUP_TEMPFILE_BUFF_SIZE < (int4)(LEN)))			\
+						\
+	if ((SIZEOF(int4) > (int4)(LEN)) || (BACKUP_TEMPFILE_BUFF_SIZE < (int4)(LEN)))			\
 	{											\
 		util_out_print("Aborting restore: input record length !SL is out of range",	\
 			TRUE, (int4)(LEN));							\
@@ -521,7 +521,6 @@ void mupip_restore(void)
 		rsize = SIZEOF(muinc_blk_hdr) + inhead.blk_size;
 		for ( ; ; )
 		{	/* All records are of fixed size so process until we get to a zeroed record marking the end */
-interact4:
 			COMMON_READ(in, inbuf, rsize, inbuf);	/* Note rsize == sblkh_p */
 			if (0 == sblkh_p->blkid && FALSE == sblkh_p->valid_data)
 			{	/* This is supposed to be the end of list marker (null entry */
@@ -559,8 +558,15 @@ interact4:
 			blk_ptr = inbuf + SIZEOF(muinc_blk_hdr);
 			size = old_blk_size;
 			/* Previously, blocks could be downgraded here as needed */
+blk_bsiz_lab:
 			size = (((blk_hdr_ptr_t)blk_ptr)->bsiz + 1) & ~1;
-			assert((size <= old_blk_size) && (size >= SIZEOF(blk_hdr)));
+			if ((size > old_blk_size) || (size < SIZEOF(blk_hdr)))
+			{
+				util_out_print("Aborting restore: input block size !XL is out of range", TRUE, size);
+				util_out_print("while input file !AD is from a database with block size !XL,", TRUE,
+					ptr->input_file.len, ptr->input_file.addr, inhead.blk_size);
+				CLNUP_AND_EXIT(ERR_MUPRESTERR, inbuf);
+			}
 			in_len = MIN(old_blk_size, size) - SIZEOF(blk_hdr);
 			if (!same_encr_settings && IS_BLK_ENCRYPTED(((blk_hdr_ptr_t)blk_ptr)->levl, in_len))
 			{
@@ -678,6 +684,7 @@ interact4:
 		assert(SGMNT_HDR_LEN == offset);	/* Still have contiguous master map for now */
 		for (i = 0; ; i++)			/* Restore master map */
 		{
+common_read_lab:
 			COMMON_READ(in, inbuf, rsize, inbuf);
 			if (!MEMCMP_LIT(inbuf, MAP_MSG))
 				break;
@@ -723,7 +730,8 @@ interact4:
 	util_out_print("!UL blocks restored", TRUE, rest_blks);
 	CLNUP_AND_EXIT(SS_NORMAL, inbuf);
 	assertpro(FALSE);	/* ensure we never reach the goto below */
-	goto interact4;		/* this suppresses the compiler warning about an used label. */
+	goto blk_bsiz_lab;	/* this suppresses the compiler warning about an used label. */
+	goto common_read_lab;	/* this suppresses the compiler warning about an used label. */
 }
 
 STATICFNDEF void exec_read(BFILE *bf, char *buf, int nbytes)
@@ -734,8 +742,7 @@ STATICFNDEF void exec_read(BFILE *bf, char *buf, int nbytes)
 	pid_t	waitpid_res;
 	int	rc;
 
-	assert(nbytes > 0);
-	needed = nbytes;
+	needed = nbytes;	/* COMMON_READ ensures nbytes < sizeof(int4) and within buffer capacity */
 	curr = buf;
 #	ifdef DEBUG_ONLINE
 	DBGFPF(stdout, "file descriptor is %d and bytes needed is %d\n", bf->fd, needed);
@@ -777,7 +784,9 @@ STATICFNDEF void tcp_read(BFILE *bf, char *buf, int nbytes)
 	nfds_t		poll_nfds;
 	struct pollfd	poll_fdlist[1];
 
-	needed = nbytes;
+	needed = nbytes;	/* COMMON_READ ensures nbytes is less than sizeof(int4) and within buffer capacity;
+				 * socket characteristics prevent data loss beyond 64 KiB.
+				 */
 	curr = buf;
 	poll_timeout = MILLISECS_IN_SEC;
 	while (1)

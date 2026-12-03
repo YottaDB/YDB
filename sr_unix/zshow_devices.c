@@ -383,7 +383,7 @@ void zshow_devices(zshow_out *output)
 					default:
 						assertpro(tiod->ochset != tiod->ochset);
 					}
-					if (tt_ptr->mupintr)
+					if (tiod->mupintr)
 						ZS_STR_OUT(&v, interrupt_text);
 					temp_ptr = (d_tt_struct *)io_std_device->in->dev_sp;
 					if (hup_on && (tt_ptr->fildes == temp_ptr->fildes))
@@ -634,7 +634,7 @@ void zshow_devices(zshow_out *output)
 					MV_FORCE_MVAL(&m, (int)dsocketptr->current_socket);
 					mval_write(output, &m, FALSE);
 					ZS_ONE_OUT(&v, space_text);
-					if (dsocketptr->mupintr)
+					if (tiod->mupintr)
 						ZS_STR_OUT(&v, interrupt_text);
 					if (hup_on && (dsocketptr == (d_socket_struct *)io_std_device->in->dev_sp))
 						ZS_STR_OUT(&v, hup_text);

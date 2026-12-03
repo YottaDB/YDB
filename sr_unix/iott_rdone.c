@@ -102,13 +102,13 @@ int	iott_rdone (mint *v, int4 msec_timeout)	/* timeout in milliseconds */
 	mask = tt_ptr->term_ctrl;
 	utf8_active = gtm_utf8_mode ? (CHSET_M != io_ptr->ichset) : FALSE;
 	zint_restart = FALSE;
-	if (tt_ptr->mupintr)
+	if (io_ptr->mupintr)
 	{	/* restore state to before job interrupt */
 		tt_state = &tt_ptr->tt_state_save;
 		assertpro(ttwhichinvalid != tt_state->who_saved);
 		if (dollar_zininterrupt)
 		{
-			tt_ptr->mupintr = FALSE;
+			io_ptr->mupintr = FALSE;
 			tt_state->who_saved = ttwhichinvalid;
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZINTRECURSEIO);
 		}
@@ -130,7 +130,7 @@ int	iott_rdone (mint *v, int4 msec_timeout)	/* timeout in milliseconds */
 			zb_ptr = tt_state->zb_ptr;
 			zb_top = tt_state->zb_top;
 			tt_state->who_saved = ttwhichinvalid;
-			tt_ptr->mupintr = FALSE;
+			io_ptr->mupintr = FALSE;
 			zint_restart = TRUE;
 		}
 	}
@@ -203,7 +203,7 @@ int	iott_rdone (mint *v, int4 msec_timeout)	/* timeout in milliseconds */
 				PUSH_MV_STENT(MVST_ZINTDEV);	/* used as a flag only */
 				mv_chain->mv_st_cont.mvs_zintdev.buffer_valid = FALSE;
 				mv_chain->mv_st_cont.mvs_zintdev.io_ptr = io_ptr;
-				tt_ptr->mupintr = TRUE;
+				io_ptr->mupintr = TRUE;
 			} else
 			{
 				if (timed && (0 == msec_timeout))

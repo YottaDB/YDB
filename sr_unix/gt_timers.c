@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2025 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -213,8 +213,8 @@ MBSTART {								\
 GBLDEF	volatile boolean_t	timer_active = FALSE;
 GBLDEF	volatile int4		timer_stack_count = 0;
 GBLDEF	volatile boolean_t	timer_in_handler = FALSE;
-GBLDEF	void			(*wcs_clean_dbsync_fptr)();	/* Reference to wcs_clean_dbsync() to be used in gt_timers.c. */
-GBLDEF	void			(*wcs_stale_fptr)();		/* Reference to wcs_stale() to be used in gt_timers.c. */
+GBLDEF	timer_hndlr		wcs_clean_dbsync_fptr;		/* Reference to wcs_clean_dbsync() to be used in gt_timers.c. */
+GBLDEF	timer_hndlr		wcs_stale_fptr;			/* Reference to wcs_stale() to be used in gt_timers.c. */
 GBLDEF 	boolean_t		deferred_timers_check_needed;	/* Indicator whether check_for_deferred_timers() should be called
 								 * upon leaving deferred zone. */
 
@@ -227,7 +227,7 @@ GBLREF	sigset_t	blockalrm;
 GBLREF	sigset_t	block_sigsent;
 GBLREF	sigset_t	block_ttinout;
 GBLREF	sigset_t	block_worker;
-GBLREF	void		(*jnl_file_close_timer_ptr)(void);	/* Initialized only in gtm_startup(). */
+GBLREF	timer_hndlr	jnl_file_close_timer_ptr;	/* Initialized only in gtm_startup(). */
 GBLREF	volatile int4	fast_lock_count, outofband;
 #ifdef DEBUG
 GBLREF	boolean_t	in_nondeferrable_signal_handler;
@@ -335,6 +335,16 @@ void sys_get_curr_time(ABS_TIME *atp)
 	GET_TIME_CORE(atp, CLOCK_MONOTONIC);
 }
 
+/* Coarse (cheap, ~1-4 ms resolution) monotonic clock for seconds-scale callers; falls back to CLOCK_MONOTONIC where unavailable. */
+#ifdef CLOCK_MONOTONIC_COARSE
+#  define GTM_CLOCK_MONOTONIC_COARSE	CLOCK_MONOTONIC_COARSE
+#else
+#  define GTM_CLOCK_MONOTONIC_COARSE	CLOCK_MONOTONIC
+#endif
+void sys_get_curr_time_coarse(ABS_TIME *atp)
+{
+	GET_TIME_CORE(atp, GTM_CLOCK_MONOTONIC_COARSE);
+}
 /* Get current "wall" clock time. Fill-in the structure with the absolute time of system clock.
  * WARNING: only op_hang uses this to ensure the HANG duration matches $[Z]Horlog/$ZUT time
  */
@@ -383,7 +393,7 @@ void gtm_start_timer(TID tid,
 {
 	if (0 >= time_to_expir)
 		time_to_expir = 0;
-	start_timer(tid, time_to_expir, handler, hdata_len, hdata);
+	start_timer(tid, time_to_expir, (timer_hndlr)handler, hdata_len, hdata);
 }
 
 /* Start the timer. If timer chain is empty or this is the first timer to expire, actually start the system timer.
@@ -393,7 +403,7 @@ void gtm_start_timer(TID tid,
  *      	hdata_len       - length of handler data next arg
  *      	hdata		- data to pass to handler (if any)
  */
-void start_timer(TID tid, int4 time_to_expir, void (*handler)(), int4 hdata_len, void *hdata)
+void start_timer(TID tid, int4 time_to_expir, timer_hndlr handler, int4 hdata_len, void *hdata)
 {
 	sigset_t		savemask;
 	boolean_t		safe_timer = FALSE, safe_to_add = FALSE;
@@ -468,7 +478,7 @@ void start_timer(TID tid, int4 time_to_expir, void (*handler)(), int4 hdata_len,
 /* Internal version of start_timer that does not protect itself, assuming this has already been done.
  * Otherwise does as explained above in start_timer.
  */
-STATICFNDEF void start_timer_int(TID tid, int4 time_to_expir, void (*handler)(), int4 hdata_len, void *hdata, boolean_t safe_timer)
+STATICFNDEF void start_timer_int(TID tid, int4 time_to_expir, timer_hndlr handler, int4 hdata_len, void *hdata, boolean_t safe_timer)
 {
 	ABS_TIME	at;
 	GT_TIMER 	*newt;
@@ -756,7 +766,7 @@ STATICFNDEF void timer_handler(int why)
 			{
 #				ifdef DEBUG
 				if (WBTEST_ENABLED(WBTEST_DEFERRED_TIMERS)
-					&& ((void *)tpop->handler != (void*)jnl_file_close_timer_ptr))
+					&& (tpop->handler != jnl_file_close_timer_ptr))
 				{
 					DBGFPF((stderr, "TIMER_HANDLER: handled a timer\n"));
 					timer_pop_cnt++;
@@ -877,7 +887,7 @@ STATICFNDEF GT_TIMER *find_timer(TID tid, GT_TIMER **tprev)
  *      	hdata   	- data to pass to timer rtn if any
  *      	safe_timer	- timer's handler is in safe_handlers array
  */
-STATICFNDEF GT_TIMER *add_timer(ABS_TIME *atp, TID tid, int4 time_to_expir, void (*handler)(), int4 hdata_len,
+STATICFNDEF GT_TIMER *add_timer(ABS_TIME *atp, TID tid, int4 time_to_expir, timer_hndlr handler, int4 hdata_len,
 	void *hdata, boolean_t safe_timer)
 {
 	GT_TIMER	*tp, *tpp, *ntp, *lastntp;

@@ -56,6 +56,7 @@
 #include "mu_getlst.h"
 #include "gtm_malloc.h"
 #include "compiler.h"
+#include "is_valid_regname.h"
 
 #define MAX_UTIL_LEN			96
 #define APPROX_ALL_ERRORS		1000000
@@ -154,6 +155,7 @@ GBLREF gv_key			*mu_end_key;
 GBLREF boolean_t		mu_key;
 GBLREF gv_key			*mu_start_key;
 GBLREF usr_reg_que		*usr_spec_regions;
+GBLREF gd_addr			*gd_header;
 
 error_def(ERR_CTRLC);
 error_def(ERR_CTRLY);
@@ -286,7 +288,9 @@ void mupip_integ(void)
 		}
 	}
 	stats_specified = FALSE;
-	if ((CLI_PRESENT == cli_present("REGION")) || online_specified)
+	if ((CLI_PRESENT != cli_present("REGION")) && !online_specified && (CLI_PRESENT != cli_present("FILE")))
+		region = is_valid_regname("WHAT");
+	if ((CLI_PRESENT == cli_present("REGION")) || online_specified || region)
 	{
 		/* MUPIP INTEG -REG -STATS should work on statsdbs. So enable statsdb region visibility in gld */
 		assert(FALSE == TREF(ok_to_see_statsdb_regs));
@@ -302,7 +306,7 @@ void mupip_integ(void)
 		if (stats_specified)
 			TREF(ok_to_see_statsdb_regs) = FALSE;
 		region = TRUE;
-		mu_getlst("WHAT", SIZEOF(tp_region));
+		mu_getlst(WHATREG, SIZEOF(tp_region));
 		if (!grlist)
 		{
 			error_mupip = TRUE;
@@ -730,7 +734,6 @@ void mupip_integ(void)
 					DB_LEN_STR(gv_cur_region), LEN_AND_LIT("MUPIP INTEG"));
 				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(6) MAKE_MSG_INFO(ERR_MUKILLIP), 4,
 					DB_LEN_STR(gv_cur_region), LEN_AND_LIT("MUPIP INTEG"));
-				mu_int_errknt++;
 			}
 			if (!mu_int_errknt)
 			{	/* because it messes with the totals, the white box case does not produce an accurate result */
@@ -769,7 +772,7 @@ void mupip_integ(void)
 						mu_int_errknt++;
 				}
 			}
-			if (((0 != mu_int_data.kill_in_prog) || (0 != mu_int_data.abandoned_kills)) && (!mu_map_errs) && !region
+			if ((0 != mu_int_data.abandoned_kills) && (!mu_map_errs) && !region
 				&& !gv_cur_region->read_only)
 			{
 				assert(mu_int_errknt > 0);

@@ -214,13 +214,13 @@ mval 	*dm_read (mval *v)
 	length = tt_ptr->in_buf_sz + ESC_LEN;	/* for possible escape sequence */
 	exp_length = utf8_active ? (uint4)((SIZEOF(wint_t) * length) + (GTM_MB_LEN_MAX * length) + SIZEOF(gtm_int64_t)) : length;
 	zint_restart = FALSE;
-	if (tt_ptr->mupintr)
+	if (io_ptr->mupintr)
 	{	/* restore state to before job interrupt */
 		tt_state = &tt_ptr->tt_state_save;
 		assertpro(ttwhichinvalid != tt_state->who_saved);
 		if (dollar_zininterrupt)
 		{
-			tt_ptr->mupintr = FALSE;
+			io_ptr->mupintr = FALSE;
 			tt_state->who_saved = ttwhichinvalid;
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZINTDIRECT);
 		}
@@ -266,7 +266,7 @@ mval 	*dm_read (mval *v)
 			escape_length = tt_state->escape_length;
 			memcpy(escape_sequence, tt_state->escape_sequence, ESC_LEN);
 			tt_state->who_saved = ttwhichinvalid;
-			tt_ptr->mupintr = FALSE;
+			io_ptr->mupintr = FALSE;
 			zint_restart = TRUE;
 		}
 	}
@@ -353,7 +353,7 @@ mval 	*dm_read (mval *v)
 				tt_state->cl = cl;
 				tt_state->escape_length = escape_length;
 				memcpy(tt_state->escape_sequence, escape_sequence, ESC_LEN);
-				tt_ptr->mupintr = TRUE;
+				io_ptr->mupintr = TRUE;
 			} else
 				instr = 0;
 			if (sighup == outofband)

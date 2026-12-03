@@ -87,7 +87,7 @@
 	    && (RECLEN == REC_LEN_FROM_SUFFIX(READADDRS, RECLEN))			\
 	    && (PRE_READ + RECLEN > LOCAL_READ))
 
-GBLREF	void			(*call_on_signal)();
+GBLREF	void			(*call_on_signal)(int);
 GBLREF	gv_namehead		*gv_target;
 GBLREF	gv_key			*gv_currkey;
 GBLREF  gv_key                  *gv_altkey;
@@ -179,7 +179,7 @@ boolean_t updproc_preread(void)
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
-	maxspins = num_additional_processors ? MAX_LOCK_SPINS(LOCK_SPINS, num_additional_processors) : 1;
+	maxspins = num_additional_processors ? 600 : 1;
 	upd_proc_local = recvpool.upd_proc_local;
 	recvpool_ctl = recvpool.recvpool_ctl;
 	gtmrecv_local = recvpool.gtmrecv_local;
@@ -206,10 +206,11 @@ boolean_t updproc_preread(void)
 		{	/* seems like this might be a legitimate spin lock - might could use some work to tighten it up */
 			for (spins = maxspins; 0 < spins; spins--)
 			{
+				assert(600 >= spins);	/* Ensure remaining spin count is less than or equal to 600. */
 				if (GET_SWAPLOCK(&upd_helper_ctl->pre_read_lock))
 					break;
-				if (retries & 0x3)
-					/* On all but every 4th pass, do a simple rel_quant */
+				if (!num_additional_processors || (0 == (retries & 0x3)))
+					/* If single-processor or on every 4th pass, do a rel_quant. */
 					rel_quant();	/* Release processor to holder of lock (hopefully) */
 				else
 				{

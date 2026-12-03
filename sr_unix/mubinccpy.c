@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2021 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -94,6 +94,7 @@ error_def(ERR_DBROLLEDBACK);
 error_def(ERR_ERRCALL);
 error_def(ERR_BACKUPDBFILE);
 error_def(ERR_BACKUPTN);
+error_def(ERR_BACKUPFAIL);
 
 #ifdef DEBUG_INCBKUP
 #  define DEBUG_INCBKUP_ONLY(X) X
@@ -187,6 +188,7 @@ bool	mubinccpy (backup_reg_list *list)
 	{
 		util_out_print("!/TRANSACTION number is greater than or equal to current transaction,", TRUE);
 		util_out_print("no blocks backed up from database !AD", TRUE, DB_LEN_STR(gv_cur_region));
+		gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(1) ERR_BACKUPFAIL);
 		return TRUE;
 	}
 	if (!mubtomag)

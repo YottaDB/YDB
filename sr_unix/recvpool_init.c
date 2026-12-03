@@ -48,7 +48,10 @@
 #include "gtmsource.h"
 #include "repl_instance.h"
 #include "util.h"		/* For OUT_BUFF_SIZE */
+#include "eintr_wrappers.h"
 #include "hugetlbfs_overrides.h"
+#include "gtm_stat.h"
+#include "gtm_permissions.h"
 
 GBLREF	jnlpool_addrs_ptr_t	jnlpool;
 GBLREF	jnlpool_addrs_ptr_t	jnlpool_head;
@@ -64,6 +67,7 @@ LITREF	char			gtm_release_name[];
 LITREF	int4			gtm_release_name_len;
 
 error_def(ERR_NORECVPOOL);
+error_def(ERR_PERMGENFAIL);
 error_def(ERR_RECVPOOLSETUP);
 error_def(ERR_TEXT);
 error_def(ERR_SYSCALL);
@@ -81,14 +85,17 @@ error_def(ERR_SYSCALL);
 void recvpool_init(recvpool_user pool_user, boolean_t gtmrecv_startup)
 {
 	boolean_t	shm_created, new_ipc = FALSE, ftok_counter_halted;
+	boolean_t	need_set;
 	char		instfilename[MAX_FN_LEN + 1];
         char           	machine_name[MAX_MCNAMELEN];
 	char		scndry_msg[OUT_BUFF_SIZE];
 	gd_region	*r_save, *reg;
-	int		status, save_errno;
+	int		status, save_errno, stat_res, user_id, group_id, perm;
 	union semun	semarg;
 	struct semid_ds	semstat;
 	struct shmid_ds	shmstat;
+	struct stat	stat_buf;
+	struct perm_diag_data	pdd;
 	repl_inst_hdr	repl_instance;
 	sm_long_t	status_l;
 	unix_db_info	*udi;
@@ -176,6 +183,27 @@ void recvpool_init(recvpool_user pool_user, boolean_t gtmrecv_startup)
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(4) ERR_NORECVPOOL, 2, full_len, udi->fn);
 		}
 		new_ipc = TRUE;
+		/* Derive group and permissions for the new IPCs from the instance file. */
+		STAT_FILE(udi->fn, &stat_buf, stat_res);
+		if (-1 == stat_res)
+		{
+			save_errno = errno;
+			ftok_sem_release(recvpool.recvpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
+			jnlpool = save_jnlpool;
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_RECVPOOLSETUP, 0, ERR_TEXT, 2,
+				RTS_ERROR_LITERAL("Error with stat of replication instance file"), save_errno);
+		}
+		if (!gtm_permissions(&stat_buf, &user_id, &group_id, &perm, PERM_IPC, &pdd))
+		{
+			ftok_sem_release(recvpool.recvpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
+			jnlpool = save_jnlpool;
+			send_msg_csa(CSA_ARG(NULL) VARLSTCNT(6 + PERMGENDIAG_ARG_COUNT)
+				ERR_PERMGENFAIL, 4, RTS_ERROR_STRING("ipc resources"),
+				RTS_ERROR_STRING(udi->fn), PERMGENDIAG_ARGS(pdd));
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(6 + PERMGENDIAG_ARG_COUNT)
+				ERR_PERMGENFAIL, 4, RTS_ERROR_STRING("ipc resources"),
+				RTS_ERROR_STRING(udi->fn), PERMGENDIAG_ARGS(pdd));
+		}
 		assert((int)NUM_SRC_SEMS == (int)NUM_RECV_SEMS);
 		if (INVALID_SEMID == (udi->semid = init_sem_set_recvr(IPC_PRIVATE, NUM_RECV_SEMS, RWDALL | IPC_CREAT)))
 		{
@@ -185,6 +213,42 @@ void recvpool_init(recvpool_user pool_user, boolean_t gtmrecv_startup)
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_RECVPOOLSETUP, 0,
 				ERR_TEXT, 2,
 				RTS_ERROR_LITERAL("Error creating recv pool"), save_errno);
+		}
+		/* Narrow semaphore permissions to match the replication instance file. */
+		semarg.buf = &semstat;
+		if (-1 == semctl(udi->semid, RECV_ID_SEM, IPC_STAT, semarg))
+		{
+			save_errno = errno;
+			remove_sem_set(RECV);
+			ftok_sem_release(recvpool.recvpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
+			jnlpool = save_jnlpool;
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_RECVPOOLSETUP, 0, ERR_TEXT, 2,
+				RTS_ERROR_LITERAL("Error with recvpool semctl IPC_STAT1"), save_errno);
+		}
+		need_set = FALSE;
+		if ((INVALID_UID != user_id) && (user_id != semstat.sem_perm.uid))
+		{
+			semstat.sem_perm.uid = user_id;
+			need_set = TRUE;
+		}
+		if ((INVALID_GID != group_id) && (group_id != semstat.sem_perm.gid))
+		{
+			semstat.sem_perm.gid = group_id;
+			need_set = TRUE;
+		}
+		if (semstat.sem_perm.mode != perm)
+		{
+			semstat.sem_perm.mode = perm;
+			need_set = TRUE;
+		}
+		if (need_set && (-1 == semctl(udi->semid, RECV_ID_SEM, IPC_SET, semarg)))
+		{
+			save_errno = errno;
+			remove_sem_set(RECV);
+			ftok_sem_release(recvpool.recvpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
+			jnlpool = save_jnlpool;
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_RECVPOOLSETUP, 0, ERR_TEXT, 2,
+				RTS_ERROR_LITERAL("Error with recvpool semctl IPC_SET"), save_errno);
 		}
 		/* Following will set semaphore RECV_ID_SEM value as GTM_ID. In case we have orphaned semaphore for some reason,
 		 * mupip rundown will be able to identify GTM semaphores checking the value and can remove.
@@ -210,7 +274,7 @@ void recvpool_init(recvpool_user pool_user, boolean_t gtmrecv_startup)
 			ftok_sem_release(recvpool.recvpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
 			jnlpool = save_jnlpool;
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_RECVPOOLSETUP, 0, ERR_TEXT, 2,
-				RTS_ERROR_LITERAL("Error with recvpool semctl"), save_errno);
+				RTS_ERROR_LITERAL("Error with recvpool semctl IPC_STAT2"), save_errno);
 		}
 		udi->gt_sem_ctime = semarg.buf->sem_ctime;
 	} else
@@ -328,7 +392,49 @@ void recvpool_init(recvpool_user pool_user, boolean_t gtmrecv_startup)
 			ftok_sem_release(recvpool.recvpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
 			jnlpool = save_jnlpool;
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_RECVPOOLSETUP, 0, ERR_TEXT, 2,
-				RTS_ERROR_LITERAL("Error with recvpool shmctl"), save_errno);
+				RTS_ERROR_LITERAL("Error with recvpool shmctl IPC_STAT1"), save_errno);
+		}
+		/* Narrow shared memory permissions to match the replication instance file. */
+		need_set = FALSE;
+		if ((INVALID_UID != user_id) && (user_id != shmstat.shm_perm.uid))
+		{
+			shmstat.shm_perm.uid = user_id;
+			need_set = TRUE;
+		}
+		if ((INVALID_GID != group_id) && (group_id != shmstat.shm_perm.gid))
+		{
+			shmstat.shm_perm.gid = group_id;
+			need_set = TRUE;
+		}
+		if (shmstat.shm_perm.mode != perm)
+		{
+			shmstat.shm_perm.mode = perm;
+			need_set = TRUE;
+		}
+		if (need_set && (-1 == shmctl(udi->shmid, IPC_SET, &shmstat)))
+		{
+			save_errno = errno;
+			if (0 != shm_rmid(udi->shmid))
+				gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(7) ERR_RECVPOOLSETUP, 0, ERR_TEXT, 2,
+					 RTS_ERROR_LITERAL("Error removing recvpool "), errno);
+			remove_sem_set(RECV);
+			ftok_sem_release(recvpool.recvpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
+			jnlpool = save_jnlpool;
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_RECVPOOLSETUP, 0, ERR_TEXT, 2,
+				RTS_ERROR_LITERAL("Error with recvpool shmctl IPC_SET"), save_errno);
+		}
+		/* IPC_SET changes shm_ctime; re-read to get the final value for storing as creation time. */
+		if (-1 == shmctl(udi->shmid, IPC_STAT, &shmstat))
+		{
+			save_errno = errno;
+			if (0 != shm_rmid(udi->shmid))
+				gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(7) ERR_RECVPOOLSETUP, 0, ERR_TEXT, 2,
+					 RTS_ERROR_LITERAL("Error removing recvpool "), errno);
+			remove_sem_set(RECV);
+			ftok_sem_release(recvpool.recvpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
+			jnlpool = save_jnlpool;
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_RECVPOOLSETUP, 0, ERR_TEXT, 2,
+				RTS_ERROR_LITERAL("Error with recvpool shmctl IPC_STAT2"), save_errno);
 		}
 		udi->gt_shm_ctime = shmstat.shm_ctime;
 		shm_created = TRUE;

@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2022 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -39,6 +39,7 @@ boolean_t iosocket_tcp_keepalive(socket_struct *socketptr, int keepalive_opt, ch
 	d_socket_struct		*dsocketptr;
 	int			keepidle_got, keepalive_value, keepidle_value;
 	int			keepintvl_got, keepintvl_value, keepcnt_got, keepcnt_value;
+	int			sockopt_level;
 	int4			errlen, real_errno;
 #	ifdef DEBUG
 	socklen_t		keepidle_got_len, keepintvl_got_len, keepcnt_got_len;
@@ -97,7 +98,17 @@ boolean_t iosocket_tcp_keepalive(socket_struct *socketptr, int keepalive_opt, ch
 #	endif
 	if (0 <= keepalive_value)
 	{
-		if (-1 == (status = setsockopt(socketptr->sd, SOL_SOCKET, SO_KEEPALIVE, &keepalive_value, SIZEOF(keepalive_value))))
+		sockopt_level = SOL_SOCKET;
+#		ifdef DEBUG
+		/* 
+		 * White box: force setsockopt() to fail deterministically with an invalid level so the USE OPTIONS
+		 * error path (which must not free the shared live socket) can be exercised on all platforms.
+		 */
+		if (WBTEST_ENABLED(WBTEST_SOCKET_SETSOCKOPT))
+			sockopt_level = -1;
+#		endif
+		if (-1 == (status = setsockopt(socketptr->sd, sockopt_level, SO_KEEPALIVE, &keepalive_value,
+				SIZEOF(keepalive_value))))
 		{
 			real_errno = errno;
 			sockopt_errptr = "SO_KEEPALIVE";
@@ -156,8 +167,13 @@ boolean_t iosocket_tcp_keepalive(socket_struct *socketptr, int keepalive_opt, ch
 		}
 #		endif
 #		endif
-		assert(FALSE);
-		if (freesocket && trap)
+		/* 
+		 * Free/close only when the caller owns the socket (freesocket), independent of trap so a NOTRAP owner
+		 * does not leak; iosocket_use passes FALSE for a shallow copy sharing the live socket's storage, which
+		 * it frees itself. Report under IOERROR=TRAP regardless. The prior assert(FALSE) was stale: USE OPTIONS
+		 * can legitimately make setsockopt fail, so this is a handled condition.
+		 */
+		if (freesocket)
 		{
 			if (FD_INVALID != socketptr->sd)
 			{
@@ -165,9 +181,10 @@ boolean_t iosocket_tcp_keepalive(socket_struct *socketptr, int keepalive_opt, ch
 				socketptr->sd = FD_INVALID;
 			}
 			SOCKET_FREE(socketptr);
+		}
+		if (trap)
 			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(7) ERR_SETSOCKOPTERR, 5,
 			      LEN_AND_STR(sockopt_errptr), real_errno, errlen, errptr);
-		}
 		return FALSE;
 	}
 #	ifdef DEBUG

@@ -29,9 +29,6 @@ GBLREF io_pair		io_curr_device, io_std_device;
 
 STATICDEF int		writing_to_pio = 0;
 
-#define SET_MUPINTR(MUPINTR, TYPE)	\
-	MUPINTR = ((TYPE *)io_std_device.out->dev_sp)->mupintr;
-
 /* Functions for optionally writing to and flushing the principal device. We do not flush if an error has already occurred, to give
  * user's $ZT or EXCEPTION a chance to execute. Keep in mind that some utility programs do not have devices to flush.
  */
@@ -65,20 +62,18 @@ void write_text_newline_and_flush_pio(mstr *text)
 			 * already encountered an error.
 			 */
 			assert(NULL != io_std_device.out);
+			mupintr = io_std_device.out->mupintr;
 			switch (io_std_device.out->type)
 			{
 				case tt:
-					SET_MUPINTR(mupintr, d_tt_struct);
 					encrypted = FALSE;
 					break;
 				case rm:
-					SET_MUPINTR(mupintr, d_rm_struct);
 					/* Encryption only supported for files, pipes, and FIFOs. */
 					encrypted = IS_GTM_IMAGE
 						? ((d_rm_struct *)io_std_device.out->dev_sp)->output_encrypted : FALSE;
 					break;
 				case gtmsocket:
-					SET_MUPINTR(mupintr, d_socket_struct);
 					encrypted = FALSE;
 					break;
 				default:

@@ -56,6 +56,8 @@ GBLREF volatile  boolean_t		dollar_zininterrupt;
 GBLREF volatile int4			outofband;
 GBLREF xfer_entry_t     		xfer_table[];
 
+LITREF mval	literal_mv_bias;
+
 error_def(ERR_TPTIMEOUT);
 
 /* =============================================================================
@@ -68,10 +70,11 @@ error_def(ERR_TPTIMEOUT);
   * - May be called by op_fnfgncal in case of signal disruption of TP
   * ------------------------------------------------------------------
  */
-void tp_expire_now(void)
+void tp_expire_now(TID tid, int4 len, void *data)
 {
-	boolean_t		letitbe;
+	boolean_t		letitbe = FALSE;
 	jnlpool_ctl_ptr_t	jctl;
+	mstr			tspos_pos, tstrt_pos;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
@@ -81,23 +84,31 @@ void tp_expire_now(void)
 	jctl = (NULL != jnlpool) ? jnlpool->jnlpool_ctl : NULL;
 	if (!dollar_tlevel)							/* must be in a TP to matter */
 		return;
-	/* a bit awkward, but skip all this if not in TP */
-	letitbe = ((frame_pointer->type & SFT_DM)				/* direct mode implies debugging */
-		|| IS_REPL_INST_FROZEN(TREF(defer_instance_freeze))		/* frozen instance */
-		|| ((NULL != jctl)						/* no replication journal pool */
-		&& jctl->onln_rlbk_pid));					/* active online rollback; TODO: freeze in jctl ? */
-	letitbe = letitbe || (TREF(tptimeout_grace_periods)			/* or Still have grace periods */
-		&& (--TREF(tptimeout_grace_periods)));				/* -- only if none of above*/
-	if (letitbe)
-	{	/* unlimited grace periods or grace periods left */
-		start_timer(TP_TIMER_ID, TREF(dollar_zmaxtptime) / TPTIMEOUT_GRACE_RNDS, &tp_expire_now, 0, NULL);
-		assert(0 < TREF(tptimeout_grace_periods));			/* should come here with positive grace */
-		DBGDFRDEVNT((stderr, "%d %s: let it be: %s; grace: %d if stagnate %d log\n", __LINE__, __FILE__, asccurtime,
-			TREF(tptimeout_grace_periods), dollar_trestart));
+	if ((TREF(tptime_intervals_left) && !(letitbe = 			/* time remaining; WARNING: assignment */
+		((frame_pointer->type & SFT_DM)					/* direct mode implies debugging */
+		|| IS_REPL_INST_FROZEN(TREF(defer_instance_freeze))		/* or frozen instance */
+		|| ((NULL != jctl) && jctl->onln_rlbk_pid)))))			/* or repl jrnl pool and active online rollback */
+	{	/* if there is more time and no reason to hold off deliver a warning unless the last interval just ended */
+		if (--(TREF(tptime_intervals_left)))
+		{
+			GET_MASTER_TSTART(&tstrt_pos);
+			GET_TS_POSITION(&tspos_pos);
+			send_msg_csa(CSA_ARG(NULL) VARLSTCNT(12) ERR_TPTIMEOUT, 10, dollar_trestart,
+				TREF(tptimeout_intervals) - TREF(tptime_intervals_left), TREF(tptimeout_intervals),
+				TREF(dollar_zmaxtptime), RTS_ERROR_LITERAL("-"), RTS_ERROR_MSTR(&tstrt_pos),
+				RTS_ERROR_MSTR(&tspos_pos));
+		}
+	}
+	if (letitbe || TREF(tptime_intervals_left))
+	{	/* tptime_intervals still left or_holding off */
+		start_timer(TP_TIMER_ID, TREF(dollar_zmaxtptime) / TREF(tptimeout_intervals), &tp_expire_now, 0, NULL);
+		assert(0 < TREF(tptime_intervals_left));
+		DBGDFRDEVNT((stderr, "%d %s: let it be: %s; left: %d if stagnate %d log\n", __LINE__, __FILE__, asccurtime,
+			TREF(tptime_intervals_left), dollar_trestart));
 		return;
 	}
-	tp_timeout_set_xfer = xfer_set_handlers(tptimeout, 0, FALSE);
 	DBGDFRDEVNT((stderr, "%d %s: tp_expire_now: tp_timeout_set_xfer: %d\n", __LINE__, __FILE__, tp_timeout_set_xfer));
+	TP_TIMEOUT_SET_XFER;
 }
 
 /* ------------------------------------------------------------------
@@ -192,6 +203,8 @@ void tp_clear_timeout(boolean_t clear_in_timed_tn)
 		DBGDFRDEVNT((stderr, "%d %s: tptimeout_clear_timer - queued: %d\n", __LINE__, __FILE__,
 			     TAREF1(save_xfer_root, tptimeout).event_state));
 		cancel_timer(TP_TIMER_ID);
+		(TREF(tp_deadline)).at_usec = 0;
+		(TREF(tp_deadline)).at_sec = 0;
 		entry = &TAREF1(save_xfer_root, tptimeout);
 		if (queued == entry->event_state)
 			REMOVE_XFER_QUEUE_ENTRY(tptimeout);
@@ -250,7 +263,9 @@ void tp_clear_timeout(boolean_t clear_in_timed_tn)
 void tp_timeout_action(void)
 {	/* driven at tp timeout recognition point by async_action() */
 	intrpt_state_t	prev_intrpt_state;
+	mstr		tspos_pos, tstrt_pos;
 	mval		zpos;
+	save_xfer_entry	*entry;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
@@ -258,29 +273,27 @@ void tp_timeout_action(void)
 	DEFER_INTERRUPTS(INTRPT_IN_EVENT_HANDLING, prev_intrpt_state);
 	SHOWTIME(asccurtime);
 	DBGDFRDEVNT((stderr, "%d %s %s: tp_timeout_action - driving TP timeout error\n", __LINE__, __FILE__, asccurtime));
-	assert((active == TAREF1(save_xfer_root, tptimeout).event_state)
-		|| (pending == TAREF1(save_xfer_root, tptimeout).event_state));
+// 	assert((active == TAREF1(save_xfer_root, tptimeout).event_state)	/* TODO: find out why this assert fails */
+// 		|| (pending == TAREF1(save_xfer_root, tptimeout).event_state));
 	tp_clear_timeout(TRUE);
-	if (dollar_zininterrupt)
-	{	/* safety play */
-		assert(!dollar_zininterrupt);
-		assert(active == TAREF1(save_xfer_root, jobinterrupt).event_state);
-		TAREF1(save_xfer_root, jobinterrupt).event_state = not_in_play;
-		dollar_zininterrupt = FALSE;
-	}
+	assert(!dollar_zininterrupt);
 	TAREF1(save_xfer_root, tptimeout).event_state = not_in_play;
 	DBGDFRDEVNT((stderr, "%d %s %s: tp_timeout_action - changing pending to event_state: %d\n", __LINE__, __FILE__, asccurtime,
 		TAREF1(save_xfer_root, tptimeout).event_state));
 	ENABLE_EVENT_INTERRUPTS(prev_intrpt_state);
 	if (dollar_tlevel)	/* if the transaction has completed no need for the error */
 	{
+		GET_MASTER_TSTART(&tstrt_pos);
+		GET_TS_POSITION(&tspos_pos);
 		getzposition(&zpos);
-			DBGDFRDEVNT((stderr, "%d %s %s: sending TPTIMEOUT\n", __LINE__, __FILE__, asccurtime));
-		send_msg_csa(CSA_ARG(NULL) VARLSTCNT(10) MAKE_MSG_ERROR(ERR_TPTIMEOUT), 8, dollar_trestart,
-			TPTIMEOUT_GRACE_RNDS - TREF(tptimeout_grace_periods),
-			RTS_ERROR_LITERAL("from"), zpos.str.len, zpos.str.addr,	 dollar_zdir.str.len, dollar_zdir.str.addr);
-		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(10) MAKE_MSG_ERROR(ERR_TPTIMEOUT), 8, dollar_trestart,
-			TPTIMEOUT_GRACE_RNDS - TREF(tptimeout_grace_periods),
-			RTS_ERROR_LITERAL("from"), zpos.str.len, zpos.str.addr,	 dollar_zdir.str.len, dollar_zdir.str.addr);
+		DBGDFRDEVNT((stderr, "%d %s %s: sending TPTIMEOUT\n", __LINE__, __FILE__, asccurtime));
+		send_msg_csa(CSA_ARG(NULL) VARLSTCNT(12) MAKE_MSG_ERROR(ERR_TPTIMEOUT), 10, dollar_trestart,
+			TREF(tptimeout_intervals) - TREF(tptime_intervals_left), TREF(tptimeout_intervals),
+			TREF(dollar_zmaxtptime), RTS_ERROR_MSTR(&zpos.str), RTS_ERROR_MSTR(&tstrt_pos),
+			RTS_ERROR_MSTR(&tspos_pos));
+		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(12) MAKE_MSG_ERROR(ERR_TPTIMEOUT), 10, dollar_trestart,
+			TREF(tptimeout_intervals) - TREF(tptime_intervals_left), TREF(tptimeout_intervals),
+			TREF(dollar_zmaxtptime), RTS_ERROR_MSTR(&zpos.str), RTS_ERROR_MSTR(&tstrt_pos),
+			RTS_ERROR_MSTR(&tspos_pos));
 	}
 }

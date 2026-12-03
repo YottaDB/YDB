@@ -74,14 +74,14 @@ void mu_int_maps(void)
 {
 	unsigned char	*local;
 	char		time_str[CTIME_BEFORE_NL + 2]; /* for GET_CUR_TIME macro */
-	uchar_ptr_t	blk_base, buff_blk_base = NULL, free_blk_base;
+	uchar_ptr_t	blk_base, buff_blk_base = NULL, free_blk_base, err_blk_base, err_free_blk_base;
 	boolean_t	wait_on_kip, agree, disk_full, local_full, master_full;
 	block_id	maps, mapsize, mcnt, lcnt, bcnt;
-	unsigned int	level;
+	unsigned int	level, actual_blk_levl;
 	uint_ptr_t	dskmap_p;
 	uint4		dskmap, lfree, *lmap, map_blk_size, crit_counter;
 	block_id	blkno, last_bmp;
-	enum db_ver	ondsk_blkver;
+	enum db_ver	ondsk_blkver, err_ondsk_blkver;
 	trans_num map_tn;
 	DCL_THREADGBL_ACCESS;
 
@@ -310,21 +310,25 @@ void mu_int_maps(void)
 					{
 						mu_int_path[0] = blkno + lcnt + bcnt;
 						mu_int_plen = 1;
-						/* for the following two mu_int_err(), we should actually be calculating the
-						 * actual level of the mu_int_path[0]. But this would need a read() of the block,
-						 * which might slow down the process. We should consider this however at a
-						 * later time.  */
+						err_free_blk_base = NULL;
+						err_blk_base = mu_int_read(mu_int_path[0], &err_ondsk_blkver,
+										&err_free_blk_base);
+						actual_blk_levl = (err_blk_base
+								? (unsigned int)((blk_hdr_ptr_t)err_blk_base)->levl
+								: LCL_MAP_LEVL);
 						if (!lfree)
-							mu_int_err(ERR_DBMRKFREE, 0, 0, 0, 0, 0, 0, LCL_MAP_LEVL);
+							mu_int_err(ERR_DBMRKFREE, 0, 0, 0, 0, 0, 0, actual_blk_levl);
 						else  if (mu_map_errs < disp_map_errors)
 						{
-							mu_int_err(ERR_DBMRKBUSY, 0, 0, 0, 0, 0, 0, LCL_MAP_LEVL);
+							mu_int_err(ERR_DBMRKBUSY, 0, 0, 0, 0, 0, 0, actual_blk_levl);
 							mu_map_errs++;
 						} else
 						{
 							mu_int_errknt++;
 							mu_map_errs++;
 						}
+						if (NULL != err_free_blk_base)
+							free(err_free_blk_base);
 					}
 				}
 			}

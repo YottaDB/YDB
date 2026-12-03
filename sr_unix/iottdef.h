@@ -104,12 +104,11 @@ typedef struct
 	/* unsigned short  pg_width;		   width of output page		*/
 	uint4		ext_cap;
 	io_terminator	enbld_outofbands; 	/* enabled out-of-band chars	*/
-	uint4   	term_ctrl;
+	uint4		term_ctrl;
 	io_termmask	mask_term;
 	int		fildes;
-	struct termios  *ttio_struct;		/* used by iott_setterm and iott_resetterm */
+	struct termios	*ttio_struct;		/* used by iott_setterm and iott_resetterm */
 	tt_interrupt	tt_state_save;		/* in case job interrupt */
-	boolean_t	mupintr;		/* read was interrupted */
 	char		*ttybuff;		/* buffer for tty */
 	volatile char	*tbuffp;		/* next open space in buffer */
 	volatile boolean_t	timer_set;	/* text flush timer is set */
@@ -123,7 +122,7 @@ typedef struct
 	boolean_t	done_1st_read;		/* UTF8 mode - check for BOM if not */
 	boolean_t	ttio_modified;		/* need to restore on exit from _start */
 	boolean_t	nozenable;		/* prevent process suspension from keyboard VSUSP and VDSUSP */
-	struct termios  *ttio_struct_start;	/* set at gtm_startup, used to restore on exit */
+	struct termios	*ttio_struct_start;	/* set at gtm_startup, used to restore on exit */
 }d_tt_struct;
 
 void iott_flush_buffer(io_desc *ioptr, boolean_t new_write_flag);

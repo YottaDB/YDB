@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2006-2025 Fidelity National Information	*
+ * Copyright (c) 2006-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -396,7 +396,7 @@ int		gtmrecv_poll_actions(int pending_data_len, int buff_unprocessed, unsigned c
 void		gtmrecv_process(boolean_t crash_restart);
 int		gtmrecv_showbacklog(void);
 int		gtmrecv_shutdown(boolean_t auto_shutdown, int exit_status);
-void		gtmrecv_sigstop(void);
+void		gtmrecv_sigstop(int);
 void		gtmrecv_autoshutdown(void);
 int		gtmrecv_statslog(void);
 int		gtmrecv_ipc_cleanup(boolean_t auto_shutdown, int *exit_status);

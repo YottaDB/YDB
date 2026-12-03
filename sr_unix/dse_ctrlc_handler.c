@@ -1,6 +1,7 @@
 /****************************************************************
  *								*
- *	Copyright 2001 Sanchez Computer Associates, Inc.	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
+ * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
@@ -16,12 +17,11 @@
 #include "gdsbt.h"
 #include "gdsfhead.h"
 #include "dse.h"
-#include <signal.h>
+#include "gtm_signal.h"
 
 GBLREF	VSIG_ATOMIC_T util_interrupt;
 
-void dse_ctrlc_handler(int sig)
+void dse_ctrlc_handler(int sig, siginfo_t *info, void *context)
 {
 	util_interrupt = 1;
 }
-

@@ -25,7 +25,6 @@ void op_fnzbitcoun(mval *dst, mval *bitstr)
 	static unsigned char mask[8] = {128, 64, 32, 16, 8, 4, 2, 1};
 
 	MV_FORCE_STR(bitstr);
-	/* UUID: 842ac95d-11ae-4711-a325-bdeacdee70e2 */
 	if (MIN_VALID_BITSTR_LEN > bitstr->str.len)
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_INVBITSTR);
 	byte_1 = (unsigned char *)bitstr->str.addr;

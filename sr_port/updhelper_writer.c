@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2005-2025 Fidelity National Information	*
+ * Copyright (c) 2005-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -72,7 +72,7 @@
 #define THRESHOLD_FOR_PAUSE 10
 
 GBLREF	jnlpool_addrs_ptr_t	jnlpool;
-GBLREF	void			(*call_on_signal)();
+GBLREF	void			(*call_on_signal)(int);
 GBLREF	upd_helper_entry_ptr_t	helper_entry;
 GBLREF	uint4			process_id;
 GBLREF	int			updhelper_log_fd;

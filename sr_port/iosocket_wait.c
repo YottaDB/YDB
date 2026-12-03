@@ -110,7 +110,7 @@ boolean_t iosocket_wait(io_desc *iod, int4 msec_timeout, mval *whatop, mval *han
 	sockintr = &dsocketptr->sock_save_state;
 	ESTABLISH_RET_GTMIO_CH(&iod->pair, FALSE, ch_set);
 	/* Check for restart */
-	if (!dsocketptr->mupintr)
+	if (!iod->mupintr)
 	{
 		/* Simple path, no worries*/
 		zint_restart = FALSE;
@@ -177,7 +177,7 @@ boolean_t iosocket_wait(io_desc *iod, int4 msec_timeout, mval *whatop, mval *han
 			DBGSOCK((stdout, "socwait: mv_stent found - endtime: %d/%d\n", end_time.at_sec, end_time.at_usec));
 		} else
 			DBGSOCK((stdout, "socwait: no mv_stent found !!\n"));
-		dsocketptr->mupintr = FALSE;
+		iod->mupintr = FALSE;
 		sockintr->who_saved = sockwhich_invalid;
 	}
 	/* check for events */
@@ -313,7 +313,7 @@ boolean_t iosocket_wait(io_desc *iod, int4 msec_timeout, mval *whatop, mval *han
 								sockintr->end_time_valid = TRUE;
 							} else
 								sockintr->end_time_valid = FALSE;
-							dsocketptr->mupintr = TRUE;
+							iod->mupintr = TRUE;
 							socketus_interruptus++;
 							DBGSOCK((stdout, "socwait: mv_stent queued - endtime: %d/%d"
 								"  interrupts: %d\n", end_time.at_sec, end_time.at_usec,
@@ -554,7 +554,6 @@ boolean_t iosocket_wait(io_desc *iod, int4 msec_timeout, mval *whatop, mval *han
 				len += len1;
 			}
 			assert(0 != len);
-			/* UUID: `fe02bb5c-0be4-43d5-9c80-d2e34e9abe8f`	*/
 			APPEND_DKEY('|', iod->dollar.key, len, socketptr->handle, socketptr->handle_len);
 			if (NULL != socketptr->remote.saddr_ip)
 			{

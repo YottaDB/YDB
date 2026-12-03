@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2017 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information		*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -47,6 +47,9 @@
 #include "ftok_sems.h"
 #include "util.h"
 #include "anticipatory_freeze.h"
+#include "eintr_wrappers.h"
+#include "gtm_stat.h"
+#include "gtm_permissions.h"
 
 #define REMOVE_SEM_SET(SEM_CREATED, POOL_TYPE)	/* Assumes 'sem_created_ptr' is is already declared */		\
 {														\
@@ -97,6 +100,7 @@ GBLREF	boolean_t		holds_sem[NUM_SEM_SETS][NUM_SRC_SEMS];
 GBLREF	boolean_t		argumentless_rundown;
 
 error_def(ERR_JNLPOOLSETUP);
+error_def(ERR_PERMGENFAIL);
 error_def(ERR_RECVPOOLSETUP);
 error_def(ERR_REPLACCSEM);
 error_def(ERR_REPLFTOKSEM);
@@ -115,11 +119,14 @@ error_def(ERR_TEXT);
 int mu_replpool_grab_sem(repl_inst_hdr_ptr_t repl_inst_filehdr, char pool_type, boolean_t *sem_created_ptr, boolean_t immediate)
 {
 	int			status, save_errno, sem_id, semval, semnum, instfilelen;
+	int			stat_res, user_id, group_id, perm;
 	time_t			semctime;
-	boolean_t		sem_created, force_increment;
+	boolean_t		sem_created, force_increment, need_set;
 	char			*instfilename;
 	union semun		semarg;
 	struct semid_ds		semstat;
+	struct stat		stat_buf;
+	struct perm_diag_data	pdd;
 	gd_region		*replreg;
 	DEBUG_ONLY(unix_db_info	*udi;)
 	DCL_THREADGBL_ACCESS;
@@ -142,6 +149,22 @@ int mu_replpool_grab_sem(repl_inst_hdr_ptr_t repl_inst_filehdr, char pool_type, 
 	instfilelen = replreg->dyn.addr->fname_len;
 	assert((NULL != instfilename) && (0 != instfilelen) && ('\0' == instfilename[instfilelen]));
 	assert((JNLPOOL_SEGMENT == pool_type) || (RECVPOOL_SEGMENT == pool_type));
+	/* Derive IPC permissions from the replication instance file. */
+	STAT_FILE(instfilename, &stat_buf, stat_res);
+	if (-1 == stat_res)
+	{
+		save_errno = errno;
+		gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_SYSCALL, 5,
+			LEN_AND_LIT("stat()"), CALLFROM, save_errno);
+		return -1;
+	}
+	if (!gtm_permissions(&stat_buf, &user_id, &group_id, &perm, PERM_IPC, &pdd))
+	{
+		gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(6 + PERMGENDIAG_ARG_COUNT)
+			ERR_PERMGENFAIL, 4, RTS_ERROR_STRING("ipc resources"),
+			RTS_ERROR_STRING(instfilename), PERMGENDIAG_ARGS(pdd));
+		return -1;
+	}
 	if (JNLPOOL_SEGMENT == pool_type)
 	{
 		sem_id = repl_inst_filehdr->jnlpool_semid;
@@ -172,6 +195,34 @@ int mu_replpool_grab_sem(repl_inst_hdr_ptr_t repl_inst_filehdr, char pool_type, 
 			DO_CLNUP_AND_RETURN(save_errno, sem_created, pool_type, instfilename, instfilelen, sem_id, "semget()");
 		}
 		*sem_created_ptr = sem_created = TRUE;
+		/* Narrow semaphore permissions to match the replication instance file. */
+		semarg.buf = &semstat;
+		if (-1 == semctl(sem_id, DB_CONTROL_SEM, IPC_STAT, semarg))
+		{
+			save_errno = errno;
+			DO_CLNUP_AND_RETURN(save_errno, sem_created, pool_type, instfilename, instfilelen, sem_id, "semctl()");
+		}
+		need_set = FALSE;
+		if ((INVALID_UID != user_id) && (user_id != semstat.sem_perm.uid))
+		{
+			semstat.sem_perm.uid = user_id;
+			need_set = TRUE;
+		}
+		if ((INVALID_GID != group_id) && (group_id != semstat.sem_perm.gid))
+		{
+			semstat.sem_perm.gid = group_id;
+			need_set = TRUE;
+		}
+		if (semstat.sem_perm.mode != perm)
+		{
+			semstat.sem_perm.mode = perm;
+			need_set = TRUE;
+		}
+		if (need_set && (-1 == semctl(sem_id, DB_CONTROL_SEM, IPC_SET, semarg)))
+		{
+			save_errno = errno;
+			DO_CLNUP_AND_RETURN(save_errno, sem_created, pool_type, instfilename, instfilelen, sem_id, "semctl()");
+		}
 		semarg.val = GTM_ID;
 		if (-1 == semctl(sem_id, SOURCE_ID_SEM, SETVAL, semarg))
 		{

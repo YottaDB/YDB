@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2016 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -33,7 +33,7 @@
 #endif
 
 GBLREF	int4			exi_condition;
-GBLREF	void			(*call_on_signal)();
+GBLREF	void			(*call_on_signal)(int);
 GBLREF	int			forced_exit_err;
 GBLREF	uint4			process_id;
 GBLREF	gtmsiginfo_t		signal_info;
@@ -53,7 +53,7 @@ error_def(ERR_KILLBYSIGUINFO);
 
 void deferred_signal_handler(void)
 {
-	void		(*signal_routine)();
+	void		(*signal_routine)(int);
 	char		*rname;
 	intrpt_state_t	prev_intrpt_state;
 
@@ -99,7 +99,7 @@ void deferred_signal_handler(void)
 	{
 		signal_routine = call_on_signal;
 		call_on_signal = NULL;		/* So we don't recursively call ourselves */
-		(*signal_routine)();
+		(*signal_routine)(0);
 	}
 	/* Note, we do not drive create_fatal_error zshow_dmp() in this routine since any deferrable signals are
 	 * by definition not fatal.

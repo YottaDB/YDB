@@ -1381,8 +1381,9 @@ void wcs_timer_start(gd_region *reg, boolean_t io_ok)
 }
 
 /* A timer has popped. Some buffers are stale -- start writing to the database */
-void wcs_stale(TID tid, int4 hd_len, gd_region **region)
+void wcs_stale(TID tid, int4 hd_len, void *region_vp)
 {
+	gd_region		**region = region_vp;
 	boolean_t		need_new_timer;
 	gd_region		*save_region;
 	sgmnt_addrs		*csa, *save_csaddrs, *check_csaddrs;

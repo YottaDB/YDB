@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2024 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -975,12 +975,17 @@ void tp_timeout_action_dummy(void);
 boolean_t	tp_tend(void);
 boolean_t	tp_crit_all_regions(void);
 
-#define	GVNAME_UNKNOWN		"*BITMAP"
+#define	GVNAME_BITMAP		"*BITMAP"
 #define GVNAME_DIRTREE		"*DIR"
+#define	GVNAME_TRESTART		"*TRESTART"
+#define	GVNAME_UNKNOWN		"*-"
 
-static readonly char		gvname_unknown[] = GVNAME_UNKNOWN;
-static readonly int4		gvname_unknown_len = STR_LIT_LEN(GVNAME_UNKNOWN);
+static readonly char		gvname_bitmap[] = GVNAME_BITMAP;
+static readonly int4		gvname_bitmap_len = STR_LIT_LEN(GVNAME_BITMAP);
 static readonly char		gvname_dirtree[] = GVNAME_DIRTREE;
 static readonly int4		gvname_dirtree_len = STR_LIT_LEN(GVNAME_DIRTREE);
-
+static readonly char		gvname_trestart[] = GVNAME_TRESTART;
+static readonly int4		gvname_trestart_len = STR_LIT_LEN(GVNAME_TRESTART);
+static readonly char		gvname_unknown[] = GVNAME_UNKNOWN;
+static readonly int4		gvname_unknown_len = STR_LIT_LEN(GVNAME_UNKNOWN);
 #endif

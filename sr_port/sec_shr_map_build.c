@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2020 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -34,7 +34,7 @@ int sec_shr_map_build(sgmnt_addrs *csa, block_id *array, unsigned char *base_add
 								 */
 	node_local_ptr_t	cnl;
 	uint4			setbit, prev;
-	uint4			(*bml_func)();
+	uint4			(*bml_func)(block_id, sm_uc_ptr_t);
 	sgmnt_data_ptr_t	csd;
 #	ifdef DEBUG
 	int4			actual_cnt = 0;

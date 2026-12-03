@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2025 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -145,8 +145,9 @@ MBSTART {									\
 #ifdef TIMER_DEBUGGING
 #  define DUMP_TIMER_INFO(LOCATION)								\
 {												\
-	extern void	(*fake_enospc_ptr)();							\
-	extern void	(*simple_timeout_timer_ptr)();						\
+	extern timer_hndlr	fake_enospc_ptr;						\
+	extern timer_hndlr	simple_timeout_timer_ptr;					\
+												\
 	int		i;									\
 	GT_TIMER	*cur_timer;								\
 	char		*s_jnl_file_close_timer = "jnl_file_close_timer";			\
@@ -171,15 +172,15 @@ MBSTART {									\
 	i = 0;											\
 	while (cur_timer)									\
 	{											\
-		if ((void (*)())jnl_file_close_timer_ptr == cur_timer->handler)			\
+		if (jnl_file_close_timer_ptr == cur_timer->handler)				\
 			handler = s_jnl_file_close_timer;					\
-		else if ((void (*)())wcs_clean_dbsync_fptr == cur_timer->handler)		\
+		else if (wcs_clean_dbsync_fptr == cur_timer->handler)				\
 			handler = s_wcs_clean_dbsync;						\
-		else if ((void (*)())wcs_stale_fptr == cur_timer->handler)			\
+		else if (wcs_stale_fptr == cur_timer->handler)					\
 			handler = s_wcs_stale;							\
-		else if ((void (*)())fake_enospc_ptr == cur_timer->handler)			\
+		else if (fake_enospc_ptr == cur_timer->handler)					\
 			handler = s_fake_enospc;						\
-		else if ((void (*)())simple_timeout_timer_ptr == cur_timer->handler)		\
+		else if (simple_timeout_timer_ptr == cur_timer->handler)			\
 			handler = s_simple_timeout_timer;					\
 		else										\
 		{										\
@@ -213,9 +214,10 @@ void		clear_timers(void);
 void		hiber_start(uint4 milliseconds);
 void		hiber_start_wall_time(uint4 milliseconds);
 void		hiber_start_wait_any(uint4 milliseconds);
-void		gtm_start_timer(TID tid, int4 time_to_expir, void(* handler)(), int4 data_length, void *handler_data);
-void		start_timer(TID tid, int4 time_to_expir, void(* handler)(), int4 data_length, void *handler_data);
+void		gtm_start_timer(TID tid, int4 time_to_expir, void (*handler)(), int4 data_length, void *handler_data);
+void		start_timer(TID tid, int4 time_to_expir, timer_hndlr handler, int4 data_length, void *handler_data);
 void		sys_get_curr_time(ABS_TIME *tp);
+void		sys_get_curr_time_coarse(ABS_TIME *atp);
 void		sys_get_wall_time(ABS_TIME *atp);
 void		prealloc_gt_timers(void);
 void		set_blocksig(void);
@@ -224,16 +226,16 @@ GT_TIMER	*find_timer_intr_safe(TID tid, GT_TIMER **tprev);
 void		check_for_deferred_timers(void);
 void		add_safe_timer_handler(int safetmr_cnt, ...);
 void		sys_canc_timer(void);
-void 		simple_timeout_timer(TID tid, int4 hd_len, boolean_t **timedout);
+void 		simple_timeout_timer(TID tid, int4 hd_len, void *timedout_vp);
 
 STATICFNDCL void	gt_timers_alloc(void);
-STATICFNDCL void	start_timer_int(TID tid, int4 time_to_expir, void (*handler)(), int4 hdata_len,
+STATICFNDCL void	start_timer_int(TID tid, int4 time_to_expir, timer_hndlr handler, int4 hdata_len,
 					void *hdata, boolean_t safe_timer);
 STATICFNDCL void	sys_settimer (TID tid, ABS_TIME *time_to_expir);
 STATICFNDCL void	start_first_timer(ABS_TIME *curr_time);
 STATICFNDCL void	timer_handler(int why);
 STATICFNDCL GT_TIMER	*find_timer(TID tid, GT_TIMER **tprev);
-STATICFNDCL GT_TIMER	*add_timer(ABS_TIME *atp, TID tid, int4 time_to_expir, void (*handler)(), int4 hdata_len,
+STATICFNDCL GT_TIMER	*add_timer(ABS_TIME *atp, TID tid, int4 time_to_expir, timer_hndlr handler, int4 hdata_len,
 					void *hdata, boolean_t safe_timer);
 STATICFNDCL void	remove_timer(TID tid);
 STATICFNDCL void	init_timers(void);

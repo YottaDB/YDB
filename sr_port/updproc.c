@@ -115,7 +115,7 @@ GBLREF	boolean_t		first_syslog;
 GBLREF	seq_num			seq_num_zero, seq_num_one;
 GBLREF  gd_addr                 *gd_header;
 GBLREF	FILE	 		*updproc_log_fp;
-GBLREF	void			(*call_on_signal)();
+GBLREF	void			(*call_on_signal)(int);
 GBLREF	sgm_info		*first_sgm_info;
 GBLREF	unsigned int		t_tries;
 GBLREF	unsigned char		t_fail_hist[CDB_MAX_TRIES];
@@ -127,7 +127,7 @@ GBLREF	boolean_t		disk_blk_read;
 GBLREF	seq_num			lastlog_seqno;
 GBLREF	uint4			log_interval;
 #ifdef GTM_TRIGGER
-DEBUG_ONLY(GBLREF ch_ret_type	(*ch_at_trigger_init)();)
+DEBUG_ONLY(GBLREF ch_fptr_type	ch_at_trigger_init;)
 GBLREF	int			tprestart_state;        /* When triggers restart, multiple states possible. See tp_restart.h */
 GBLREF	dollar_ecode_type	dollar_ecode;		/* structure containing $ECODE related information */
 GBLREF	mval			dollar_ztwormhole;
@@ -798,7 +798,6 @@ void updproc_actions(gld_dbname_list *gld_db_files)
 				repl_log(updproc_log_fp, TRUE, TRUE, "Processing REPL_HISTREC message\n");
 				input_histjrec = (repl_histrec_jnl_ptr_t)readaddrs;
 				histinfo = input_histjrec->histcontent;
-				/* UUID: 8db3b8c0-a40f-417c-adb7-57379d05c74e */
 				GTM_WHITE_BOX_TEST(WBTEST_UPD_BAD_STRM_INDEX,
 					histinfo.strm_index, MAX_SUPPL_STRMS);
 				expected_rec_len = SIZEOF(repl_histrec_jnl_t);
@@ -816,7 +815,7 @@ void updproc_actions(gld_dbname_list *gld_db_files)
 				bad_trans_type = upd_bad_histinfo_start_seqno2;
 				assert(FALSE);
 			} else if (MAX_SUPPL_STRMS <= histinfo.strm_index)
-			{	/* UUID: 8db3b8c0-a40f-417c-adb7-57379d05c74e */
+			{	
 				bad_trans_type = upd_bad_histinfo_strm_index;
 				assert(WBTEST_ENABLED(WBTEST_UPD_BAD_STRM_INDEX));
 			} else

@@ -36,7 +36,7 @@
 #include "iosocketdef.h"
 #include "min_max.h"
 
-void	job_timer_handler(void);
+void	job_timer_handler(TID tid, int4 len, void *data);
 
 GBLDEF	short			jobcnt		= 0;
 GBLDEF	int			job_errno;
@@ -56,15 +56,13 @@ error_def(ERR_JOBLVN2LONG);
 error_def(ERR_NULLENTRYREF);
 error_def(ERR_TEXT);
 
-#define JOBTIMESTR "JOB"
-
 /*
  * ---------------------------------------------------
  * This handler is executed if job could not be started
  * during the specified timeout period
  * ---------------------------------------------------
  */
-void	job_timer_handler(void)
+void	job_timer_handler(TID tid, int4 len, void *data)
 {
 	ojtimeout = TRUE;
 }

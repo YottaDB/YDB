@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2018 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -13,6 +13,6 @@
 #ifndef LOCK_CMTIMEOUT_H_INCLUDED
 #define LOCK_CMTIMEOUT_H_INCLUDED
 
-void lock_cmtimeout(void);
+void lock_cmtimeout(TID tid, int4 hd_len, void *);
 
 #endif

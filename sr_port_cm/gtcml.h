@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2020 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -32,10 +32,6 @@ char gtcml_lock_internal(cm_region_list *reg, unsigned char action);
 void gtcml_unlock(void);
 void gtcml_zdeallocate(void);
 char gtcml_zallocate(cm_region_list *reg);
-#if defined(VMS)
-void gtcml_lkstarve(connection_struct *connection);
-#elif defined(UNIX)
-void gtcml_lkstarve(TID timer_id, int4 data_len, connection_struct **connection);
-#endif
+void gtcml_lkstarve(TID timer_id, int4 data_len, void *connection_vp);
 
 #endif

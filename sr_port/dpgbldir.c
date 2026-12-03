@@ -13,10 +13,7 @@
 #include "mdef.h"
 
 #include "gtm_string.h"
-#ifdef DEBUG
 #include "gtm_ctype.h"
-#endif
-
 #include "gdsroot.h"
 #include "gdsblk.h"
 #include "gtm_facility.h"
@@ -34,9 +31,7 @@
 #include "targ_alloc.h"
 #include "gtm_logicals.h"
 #include "zshow.h"
-#ifdef DEBUG
 #include "gtm_caseconv.h"
-#endif
 
 GBLREF	gd_addr		*gd_header;
 GBLREF	gv_namehead	*gv_target_list;
@@ -47,10 +42,22 @@ GBLDEF gdr_name	*gdr_name_head;
 GBLDEF gd_addr	*gd_addr_head;
 
 error_def(ERR_GDINVALID);
+error_def(ERR_ZGBLDIRACC);
 
-#define GLD_SECT_OUT_BND(OFFSET, CNT, ELEM_SIZ)			/* check section - UUID: 1efc1ab8-1c16-4fef-876c-18a591f49d2e */ \
-	(((UINTPTR_T)OFFSET < SIZEOF(gd_addr)) || ((UINTPTR_T)(OFFSET) > (UINTPTR_T)content_size)				\
-		|| ((UINTPTR_T)(CNT) > (((UINTPTR_T)content_size - (UINTPTR_T)(OFFSET)) / (UINTPTR_T)(ELEM_SIZ))))		\
+#define GLD_SECT_OUT_BND(OFFSET, CNT, ELEM_SIZ, CONTENT_SIZ)	/* check section -  */\
+	(((UINTPTR_T)OFFSET < sizeof(gd_addr)) || ((UINTPTR_T)(OFFSET) > (UINTPTR_T)CONTENT_SIZ)				\
+		|| ((UINTPTR_T)(CNT) > (((UINTPTR_T)CONTENT_SIZ - (UINTPTR_T)(OFFSET)) / (UINTPTR_T)(ELEM_SIZ))))		\
+
+#define ZGBLDIR_FAIL(FPTR, SPAN_ARRY, TEXT)									\
+MBSTART {	/* problem loading a .gld   */			\
+	free(header);												\
+	if (NULL != SPAN_ARRY)											\
+		free(SPAN_ARRY);										\
+	if (FPTR)		/* as of this writing, always non-NULL, but better to check in error case  */	\
+		close_gd_file(FPTR);										\
+	RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(8) ERR_ZGBLDIRACC, 6, RTS_ERROR_MSTR(v), LEN_AND_LIT(" Damage to "),	\
+		LEN_AND_LIT(TEXT));										\
+} MBEND
 
 /*
  Function:       ZGBLDIR
@@ -86,12 +93,12 @@ gd_addr *zgbldir(mval *v)
 	if (!v->str.len)
 	{
 		temp_mstr.addr = GTM_GBLDIR;
-		temp_mstr.len = SIZEOF(GTM_GBLDIR) - 1;
+		temp_mstr.len = sizeof(GTM_GBLDIR) - 1;
 		tran_name = get_name(&temp_mstr);
 	} else
 		tran_name = get_name(&v->str.umstr);
 	gd_ptr = gd_load(tran_name);
-	name = (gdr_name *)malloc(SIZEOF(gdr_name));
+	name = (gdr_name *)malloc(sizeof(gdr_name));
 	if ((name->name.len = v->str.len))	/* Note embedded assignment */
 	{
 		name->name.addr = (char *)malloc(v->str.len);
@@ -170,22 +177,19 @@ Notes:          A) While checking may be done earlier for duplicate names,
 -*/
 gd_addr *gd_load(unmanaged_mstr *v)
 {
-	void			*file_ptr; /* is a temporary structure as the file open and manipulations are currently stubs */
-	header_struct		*header, temp_head, disp_head;
-	gd_addr			*table, *gd_addr_ptr;
+	boolean_t		currMapIsSpanning, gdHasSpanGbls, *isSpannedReg, prevMapIsSpanning;
+	gd_addr			*gd_addr_ptr, *table;
 	gd_binding		*map, *map_top, *next_stats_map;
-	gd_region		*reg, *reg_top, *first_stats_reg;
-	uint4			content_size, t_offset, size;
 	gd_gblname		*gnam, *gnam_top;
-	int			i, n_regions, arraysize, disp_len;
+	gd_region		*base_reg, *first_stats_reg, *reg, *reg_top, *stats_reg;;
+	header_struct		disp_head, *header, temp_head;
+	uint4			content_size, size, t_offset;
+	int			arraysize, disp_len, i, n_gblnames, n_maps, n_regions, n_segments;
 	trans_num		*array;
-#	ifdef DEBUG
-	boolean_t		prevMapIsSpanning, currMapIsSpanning, gdHasSpanGbls;
-	boolean_t		isSpannedReg[512];	/* allow up to 256 (* 2 for implicit statsdb) regions in dbg logic */
-	gd_region		*base_reg, *stats_reg;
 	uint4			reg_index;
 	unsigned char		regname[MAX_MIDENT_LEN + 1];
-#	endif
+	UINTPTR_T		regions_offset, segments_offset, offset_delta;
+	void			*file_ptr; /* is a temporary structure as the file open and manipulations are currently stubs */
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
@@ -198,7 +202,7 @@ gd_addr *gd_load(unmanaged_mstr *v)
 			return gd_addr_ptr;
 		}
 	}
-	file_read(file_ptr, SIZEOF(header_struct), (uchar_ptr_t)&temp_head, 1);		/* Read in header and verify is valid GD */
+	file_read(file_ptr, sizeof(header_struct), (uchar_ptr_t)&temp_head, 1);		/* Read in header and verify is valid GD */
 	for (i = 0;  i < GDE_LABEL_NUM;  i++)
 	{
 		if (!memcmp(temp_head.label, gde_labels[i], GDE_LABEL_SIZE - 1))
@@ -207,90 +211,109 @@ gd_addr *gd_load(unmanaged_mstr *v)
 	if (GDE_LABEL_NUM == i)
 	{
 		close_gd_file(file_ptr);
-		disp_len = SIZEOF(disp_head.label);
-		format2disp(temp_head.label, SIZEOF(temp_head.label), disp_head.label, &disp_len);
+		disp_len = sizeof(disp_head.label);
+		format2disp(temp_head.label, sizeof(temp_head.label), disp_head.label, &disp_len);
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(8) ERR_GDINVALID, 6, v->len, v->addr, LEN_AND_LIT(GDE_LABEL_LITERAL),
 			disp_len, disp_head.label);
 	}
 	size = LEGAL_IO_SIZE(temp_head.filesize);
-	if (size < (SIZEOF(header_struct) + SIZEOF(gd_addr)))
-	{	/* File too small to contain the gd_addr structure after header - UUID: 1efc1ab8-1c16-4fef-876c-18a591f49d2e */
+	if (size < (sizeof(header_struct) + sizeof(gd_addr)))
+	{	/* File too small to contain the gd_addr structure after header -  */
 		close_gd_file(file_ptr);
-		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(8) ERR_GDINVALID, 6, v->len, v->addr, LEN_AND_LIT(GDE_LABEL_LITERAL),
+		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(8) ERR_GDINVALID, 6, RTS_ERROR_MSTR(v), LEN_AND_LIT(GDE_LABEL_LITERAL),
 			GDE_LABEL_SIZE - 1, temp_head.label);
 	}
-	header = (header_struct *)malloc(size);
+	header = (header_struct *)malloc(size);					/* malloc'd gd_addr lives after successful load */
 	file_read(file_ptr, size, (uchar_ptr_t)header, 1);			/* Read in body of file */
-	table = (gd_addr *)((char *)header + SIZEOF(header_struct));
-	content_size = size - SIZEOF(header_struct);
-	if (((UINTPTR_T)table->end > (UINTPTR_T)content_size)			/* UUID: 1efc1ab8-1c16-4fef-876c-18a591f49d2e */
-		|| ((UINTPTR_T)table->local_locks > (UINTPTR_T)content_size)
-		|| GLD_SECT_OUT_BND(table->maps, table->n_maps, SIZEOF(gd_binding))
-		|| GLD_SECT_OUT_BND(table->regions, table->n_regions, SIZEOF(gd_region))
-		|| GLD_SECT_OUT_BND(table->segments, table->n_segments, SIZEOF(gd_segment))
-		|| GLD_SECT_OUT_BND(table->gblnames, table->n_gblnames, SIZEOF(gd_gblname))
-		|| ((0 != (UINTPTR_T)table->instinfo) && GLD_SECT_OUT_BND(table->instinfo, 1, SIZEOF(gd_inst_info))))
-	{	/* some section does not add up - UUID: 1efc1ab8-1c16-4fef-876c-18a591f49d2e */
-		free(header);
-		close_gd_file(file_ptr);
-		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(8) ERR_GDINVALID, 6, v->len, v->addr, LEN_AND_LIT(GDE_LABEL_LITERAL),
-			LEN_AND_LIT("bad format"));
-	}
+	table = (gd_addr *)((char *)header + sizeof(header_struct));
+	content_size = size - sizeof(header_struct);
+	n_regions = table->n_regions;
+	n_segments = table->n_segments;
+	n_maps = table->n_maps;
+	n_gblnames = table->n_gblnames;
+	if (n_regions != n_segments)
+		ZGBLDIR_FAIL(file_ptr, NULL, "region to segment match"); /* now 1:1 -  */
+	if ((0 == n_regions) || (0 == n_maps))
+		ZGBLDIR_FAIL(file_ptr, NULL, "region or map count");
+	if (((UINTPTR_T)table->end > (UINTPTR_T)content_size)			
+			|| GLD_SECT_OUT_BND(table->maps, n_maps, sizeof(gd_binding), content_size)
+			|| GLD_SECT_OUT_BND(table->regions, n_regions, sizeof(gd_region), content_size)
+			|| GLD_SECT_OUT_BND(table->segments, n_segments, sizeof(gd_segment), content_size)
+			|| GLD_SECT_OUT_BND(table->gblnames, n_gblnames, sizeof(gd_gblname), content_size)
+			|| ((0 != (UINTPTR_T)table->instinfo)
+			&& GLD_SECT_OUT_BND(table->instinfo, 1, sizeof(gd_inst_info), content_size)))
+		ZGBLDIR_FAIL(file_ptr, NULL, "bounds"); /* sections doen't add up -  */
+	regions_offset = (UINTPTR_T)table->regions;
+	segments_offset = (UINTPTR_T)table->segments;
+	if ((0 != table->local_locks)				/* redundant paranoia  */
+			&&((table->local_locks < table->regions) || ((UINTPTR_T)table->local_locks >= segments_offset)))
+		ZGBLDIR_FAIL(file_ptr, NULL, "local locks mapping");
+	if ((regions_offset - (UINTPTR_T)table->maps) - (sizeof(gd_binding) * n_maps) != table->var_maps_len)
+		ZGBLDIR_FAIL(file_ptr, NULL, "map length");	/* redundant paranoia  */
 	table->local_locks = (struct gd_region_struct *)((UINTPTR_T)table->local_locks + (UINTPTR_T)table);
-	assert(table->var_maps_len
-		== ((UINTPTR_T)table->regions - (UINTPTR_T)table->maps) - (table->n_maps * SIZEOF(gd_binding)));
 	table->maps = (struct gd_binding_struct *)((UINTPTR_T)table->maps + (UINTPTR_T)table);
-	table->regions = (struct gd_region_struct *)((UINTPTR_T)table->regions + (UINTPTR_T)table);
-	table->segments = (struct gd_segment_struct *)((UINTPTR_T)table->segments + (UINTPTR_T)table);
+	table->regions = (struct gd_region_struct *)(regions_offset + (UINTPTR_T)table);
+	table->segments = (struct gd_segment_struct *)(segments_offset + (UINTPTR_T)table);
 	table->gblnames = (struct gd_gblname_struct *)((UINTPTR_T)table->gblnames + (UINTPTR_T)table);
 	table->instinfo = (struct gd_inst_info_struct *)((UINTPTR_T)table->instinfo + (UINTPTR_T)table);
 	if (table == (gd_addr *)table->instinfo)
 		table->instinfo = NULL;
 	table->end = (table->end + (UINTPTR_T)table);
-	n_regions = table->n_regions;
+	isSpannedReg = (boolean_t *)malloc(2 * n_regions * sizeof(boolean_t));	/* region potentially has a statdb partner */
 	for (reg = table->regions, reg_top = reg + n_regions; reg < reg_top; reg++)
-	{
-		t_offset = reg->dyn.offset;
-		reg->dyn.addr = (gd_segment *)((char *)table + t_offset);
-#		ifdef DEBUG
-		assert((reg - table->regions) <= ARRAYSIZE(isSpannedReg));
+	{	/* [dynamic] segments are not necessarily ordered in alignment with their regions hence the dancing */
+		/* `reg->dyn.offset` must fit inside `segments_offset` */
+		if ((0 > (UINTPTR_T)reg->dyn.offset) || ((UINTPTR_T)reg->dyn.offset < segments_offset))
+			ZGBLDIR_FAIL(file_ptr, NULL, "region offset");	
+		offset_delta = (UINTPTR_T)reg->dyn.offset - segments_offset;
+		if ((0 != (offset_delta % sizeof(gd_segment)))		/* Validate alignment and index inside segment array size */
+				|| ((offset_delta / sizeof(gd_segment)) >= n_segments))
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "region alignment"); 
+		reg->dyn.addr = &table->segments[offset_delta / sizeof(gd_segment)];
 		isSpannedReg[reg - table->regions] = FALSE;
-#		endif
-		reg->owning_gd = table; /* set backpointer from region to owning gbldir */
+		reg->owning_gd = table; /* backpointer from region to owning gbldir */
 	}
 	IF_LIBAIO(table->thread_gdi = NULL;)
-#	ifdef DEBUG
 	prevMapIsSpanning = FALSE;
 	currMapIsSpanning = FALSE;
 	gdHasSpanGbls = FALSE;
-#	endif
-	for (map = table->maps, map_top = map + table->n_maps;  map < map_top;  map++)
-	{
-		t_offset = map->reg.offset;
-		map->reg.addr = (gd_region *)((char *)table + t_offset);
-#		ifdef DEBUG
+	t_offset = sizeof(gd_addr) + (sizeof(gd_binding) * n_maps);
+	for (content_size = 0, map = table->maps, map_top = map + n_maps;  map < map_top; map++)
+	{	/* regions are not necessarity ordered in alignment with their maps hence the dancing */
+		/* `map->reg.offset` must fit inside `regions_offset` */
+		if ((0 > (UINTPTR_T)map->reg.offset) || ((UINTPTR_T)map->reg.offset < regions_offset))
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "map offset");	
+		offset_delta = (UINTPTR_T)map->reg.offset - regions_offset;
+		if ((0 != (offset_delta % sizeof(gd_region)))		/* Validate alignment and index inside region array size */
+				|| ((offset_delta / sizeof(gd_region)) >= n_regions))
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "map alignment");	
+		if ((MAX_KEY_SZ < map->gvkey_len) || (MAX_NM_LEN < map->gvname_len) || (map->gvkey_len < map->gvname_len))
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "key length");	
+		map->reg.addr = (gd_region *)(map->reg.offset + (UINTPTR_T)table);
 		currMapIsSpanning = ((map->gvname_len + 1) != map->gvkey_len);
 		if (currMapIsSpanning)
 			gdHasSpanGbls = TRUE;
 		if (currMapIsSpanning || prevMapIsSpanning)
 			isSpannedReg[map->reg.addr - table->regions] = TRUE;
 		prevMapIsSpanning = currMapIsSpanning;
-#		endif
-		t_offset = map->gvkey.offset;
-		map->gvkey.addr = (char *)table + t_offset;
-		assert('\0' == map->gvkey.addr[map->gvname_len]);
-		assert('\0' == map->gvkey.addr[map->gvkey_len]);
-		assert('\0' == map->gvkey.addr[map->gvkey_len - 1]);
-		assert((map->gvname_len + 1) <= map->gvkey_len);
+		if ((t_offset + content_size) !=  map->gvkey.offset) /* bad key offset  */
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "key offset");
+		map->gvkey.addr = (char *)(map->gvkey.offset + (UINTPTR_T)table);
+		if ((map->gvkey_len <= 1) || (0 != map->gvkey.addr[map->gvname_len]) || (0 != map->gvkey.addr[map->gvkey_len])
+				|| (0 != map->gvkey.addr[map->gvkey_len - 1]) || ((map->gvname_len + 1) > map->gvkey_len))
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "key");	/* bad key  */
+		content_size += (map->gvkey_len + 1);				/* add 1 for terminator */
 	}
-#	ifdef DEBUG
-	assert(table->has_span_gbls == gdHasSpanGbls);
+	if (table->has_span_gbls != gdHasSpanGbls)
+		ZGBLDIR_FAIL(file_ptr, isSpannedReg, "spanning designation");	
 	for (reg = table->regions, reg_top = reg + n_regions; reg < reg_top; reg++)
 	{
-		assert(reg->is_spanned == isSpannedReg[reg - table->regions]);
+		if (reg->is_spanned != isSpannedReg[reg - table->regions])
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "spanning");	
 		/* Validate "reg->statsDB_reg_index" */
 		reg_index = reg->statsDB_reg_index;
-		assert((INVALID_STATSDB_REG_INDEX != reg_index) && (reg_index < n_regions));
+		if ((INVALID_STATSDB_REG_INDEX == reg_index) || !(reg_index < n_regions))
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "statsDB alignment");
 		if (IS_STATSDB_REGNAME(reg))
 		{	/* is a statsDB reg */
 			stats_reg = reg;
@@ -300,39 +323,38 @@ gd_addr *gd_load(unmanaged_mstr *v)
 			base_reg = reg;
 			stats_reg = &table->regions[reg_index];
 		}
-		assert(IS_BASEDB_REGNAME(base_reg));
-		assert(IS_STATSDB_REGNAME(stats_reg));
-		assert(base_reg->statsDB_reg_index == (stats_reg - table->regions));
-		assert(stats_reg->statsDB_reg_index == (base_reg - table->regions));
-		assert(base_reg->rname_len == stats_reg->rname_len);
-		assert(ARRAYSIZE(regname) > base_reg->rname_len);
+		if (!IS_BASEDB_REGNAME(base_reg) || !IS_STATSDB_REGNAME(stats_reg))
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "statsDB state");	
+		if ((base_reg->statsDB_reg_index != (stats_reg - table->regions))
+				|| (stats_reg->statsDB_reg_index != (base_reg - table->regions)))
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "statsDB relation"); 
+		if ((base_reg->rname_len != stats_reg->rname_len) || !(ARRAYSIZE(regname) > base_reg->rname_len))
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "statsDB check");	
 		upper_to_lower(regname, REG_STR_LEN(base_reg));
-		assert(!memcmp(regname, (stats_reg)->rname, (stats_reg)->rname_len));	/* BYPASSOK */
+		if (memcmp(regname, (stats_reg)->rname, (stats_reg)->rname_len))	/* BYPASSOK */
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "statsDB naming");	
 		/* Since a statsdb region points to an MM database, setting defer_time=0 in that segment
 		 * automatically disables flush timers (wcs_stale) from being set up. GDE should have ensured this.
 		 */
-		assert(0 == stats_reg->dyn.addr->defer_time);
-		/* The below assert is relied upon by "gvcst_init". If it fails, it most likely means SIZEOF("gvstats_rec_t")
+		if (0 != stats_reg->dyn.addr->defer_time)
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "statsDB MM");	
+		/* The below is relied upon by "gvcst_init". If it fails, it most likely means sizeof("gvstats_rec_t")
 		 * has increased enough to cause GDE to calculate the statsdb blk size as 1536 instead. Fix macro accordingly.
 		 */
-		assert(STATSDB_BLK_SIZE == stats_reg->dyn.addr->blk_size);
-		/* Similar asserts for a few other critical fields that are initialized in GDE & GT.M ("gvcst_init") */
-		assert(STATSDB_MAX_KEY_SIZE == stats_reg->max_key_size);
-		assert(STATSDB_MAX_REC_SIZE == stats_reg->max_rec_size);
-		assert(stats_reg->mumps_can_bypass);
+		if (STATSDB_BLK_SIZE != stats_reg->dyn.addr->blk_size)
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "statsDB block size"); 
+		/* Similar checks for a few other critical fields that are initialized in GDE & GT.M ("gvcst_init") */
+		if (!stats_reg->mumps_can_bypass || (STATSDB_MAX_KEY_SIZE != stats_reg->max_key_size)
+				|| (STATSDB_MAX_REC_SIZE != stats_reg->max_rec_size))
+			ZGBLDIR_FAIL(file_ptr, isSpannedReg, "statsDB key size"); 
 	}
-	for (gnam = table->gblnames, gnam_top = gnam + table->n_gblnames; gnam < gnam_top; gnam++)
+	free(isSpannedReg);
+	for (gnam = table->gblnames, gnam_top = gnam + n_gblnames; gnam < gnam_top; gnam++)
 	{
-		assert(SIZEOF(gnam->gblname) == (MAX_MIDENT_LEN + 1));
-		assert('\0' == gnam->gblname[MAX_MIDENT_LEN]);
+		if ((sizeof(gnam->gblname) != (MAX_MIDENT_LEN + 1)) || (0 != gnam->gblname[MAX_MIDENT_LEN]))
+			ZGBLDIR_FAIL(file_ptr, NULL, "name");	/* bad name  */
 	}
-#	endif
-	table->link = gd_addr_head;
-	table->is_dummy_gbldir = FALSE;
-	gd_addr_head = table;
-	fill_gd_addr_id(gd_addr_head, file_ptr);
-	close_gd_file(file_ptr);
-	table->tab_ptr = (hash_table_umname *)malloc(SIZEOF(hash_table_umname));
+	table->tab_ptr = (hash_table_umname *)malloc(sizeof(hash_table_umname));
 	init_hashtab_umname(table->tab_ptr, 0, HASHTAB_NO_COMPACT, HASHTAB_NO_SPARE_TABLE);
 	/* For most MUPIP commands (except those that can do logical database updates ("is_replicator" == TRUE)
 	 * or MUPIP RUNDOWN or MUPIP CREATE, hide the statsdb regions so the commands do not even know about them
@@ -355,17 +377,18 @@ gd_addr *gd_load(unmanaged_mstr *v)
 		}
 		if (NULL != first_stats_reg)
 		{
-#			ifdef DEBUG
-			/* Once a stats reg has been seen, all following regions should be stats regions. Assert that */
 			for (reg = first_stats_reg; reg < reg_top; reg++)
-				assert(IS_STATSDB_REGNAME(reg));
-#			endif
+			{	/* Once a stats reg has been seen, all following regions should be stats regions. Check that */
+				if (!IS_STATSDB_REGNAME(reg))
+					ZGBLDIR_FAIL(file_ptr, NULL, "statsDB order"); 
+			}
 			n_regions = table->n_regions = first_stats_reg - table->regions;
 			/* Coalesce the maps next. Move the non-statsdb-maps into one contiguous array */
 			map = table->maps;
-			map_top = map + table->n_maps;
-			assert(IS_BASEDB_REGNAME(map->reg.addr));		/* first map entry should be a nonstats region */
-			assert(IS_BASEDB_REGNAME(map_top[-1].reg.addr));	/* last map entry should be a nonstats region */
+			map_top = map + n_maps;
+			if ((!IS_BASEDB_REGNAME(map->reg.addr))			/* first map entry should be nonstats region */
+					|| (!IS_BASEDB_REGNAME(map_top[-1].reg.addr)))	/* last map should be nonstats region */
+				ZGBLDIR_FAIL(file_ptr, NULL, "statsdb location"); /*map */
 			next_stats_map = NULL;
 			for ( ;  map < map_top; map++)
 			{
@@ -377,8 +400,8 @@ gd_addr *gd_load(unmanaged_mstr *v)
 				} else if (NULL == next_stats_map)
 					next_stats_map = map;
 			}
-			assert(NULL != next_stats_map);
-			assert(next_stats_map < map_top);
+			if ((NULL == next_stats_map) || (next_stats_map >= map_top))
+				ZGBLDIR_FAIL(file_ptr, NULL, "statsdb layout"); /*map  */
 			table->n_maps = next_stats_map - table->maps;
 		}
 	}
@@ -387,14 +410,20 @@ gd_addr *gd_load(unmanaged_mstr *v)
 		array = TREF(gd_targ_reg_array);
 		if (NULL != array)
 			free(array);
-		arraysize = n_regions * SIZEOF(*array);
+		arraysize = n_regions * sizeof(*array);
 		array = malloc(arraysize);
 		memset(array, 0, arraysize);
 		TREF(gd_targ_reg_array) = array;
 		TREF(gd_targ_reg_array_size) = n_regions;
 	}
-	/* Assert that all runtime-only fields are null-initialized by GDE */
-	assert(!table->ygs_map_entry_changed);
+	if (table->ygs_map_entry_changed)
+		ZGBLDIR_FAIL(file_ptr, NULL, "initialization"); /* bad initialization  */
+	table->is_dummy_gbldir = FALSE;
+	table->link = gd_addr_head;
+	if (0 != fill_gd_addr_id(table, file_ptr))
+		ZGBLDIR_FAIL(file_ptr, NULL, "gld file");
+	gd_addr_head = table;
+	close_gd_file(file_ptr);
 	return table;
 }
 
@@ -433,7 +462,7 @@ void cm_add_gdr_ptr(gd_region *greg)
 {
 	gd_addr	*ga;
 
-	ga = (gd_addr *)malloc(SIZEOF(gd_addr));
+	ga = (gd_addr *)malloc(sizeof(gd_addr));
 	ga->end = 0;	/* signifies a GT.CM gd_addr */
 	ga->regions = greg;
 	ga->n_regions = 1;
@@ -490,7 +519,7 @@ void gd_rundown(void)		/* Wipe out the global directory structures */
 			gd_ht_kill(gda_cur->tab_ptr, TRUE);
 			free(gda_cur->tab_ptr);		/* free up hashtable malloced in gd_load() */
 			free(gda_cur->id);		/* free up gd_id malloced in gd_load()/fill_gd_addr_id() */
-			free((char *)gda_cur - SIZEOF(header_struct));	/* free up global directory itself */
+			free((char *)gda_cur - sizeof(header_struct));	/* free up global directory itself */
 		} else
 			free(gda_cur);	/* GT.CM gd_addr and hence header_struct wasn't malloced in cm_add_gdr_ptr */
 	}

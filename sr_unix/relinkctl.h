@@ -32,6 +32,7 @@ MBSTART {									\
 
 #define	COMPUTE_RELINKCTL_HASH(RTNNAME, RTNHASH, RELINKCTL_HASH_BUCKETS)	\
 {										\
+	assert(0 != RELINKCTL_HASH_BUCKETS);					\
 	STR_HASH((RTNNAME)->addr, (RTNNAME)->len, RTNHASH, 0);			\
 	RTNHASH = RTNHASH % RELINKCTL_HASH_BUCKETS;				\
 }
@@ -193,6 +194,8 @@ typedef struct open_relinkctl_struct
 	unmanaged_mstr			zro_entry_name;		/* object directory name from $zroutines */
 	char				*relinkctl_path;	/* full path of the relinkctl file corresponding to this objdir */
 	uint4				n_records;		/* Private copy */
+	uint4				max_rtn_entries;	/* Private validated copy of hdr field */
+	uint4				hash_buckets;		/* Private validated copy of hdr field */
 	boolean_t			locked;			/* TRUE if this process owns exclusive lock */
 	relinkctl_data			*hdr;			/* Base of mapped file */
 	relinkrec_t			*rec_base;

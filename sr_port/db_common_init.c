@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2016 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -27,8 +27,8 @@
 #include "wcs_clean_dbsync.h" /* for setting wcs_clean_dbsync pointer */
 
 GBLREF	jnl_process_vector	*prc_vec;
-GBLREF	void			(*wcs_stale_fptr)();
-GBLREF	void			(*wcs_clean_dbsync_fptr)();
+GBLREF	timer_hndlr		wcs_stale_fptr;
+GBLREF	timer_hndlr		wcs_clean_dbsync_fptr;
 
 void	db_common_init(gd_region *reg, sgmnt_addrs *csa, sgmnt_data_ptr_t csd)
 {

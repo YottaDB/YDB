@@ -1,6 +1,7 @@
 /****************************************************************
  *								*
- *	Copyright 2001 Sanchez Computer Associates, Inc.	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
+ * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
@@ -12,6 +13,8 @@
 #ifndef SEMWT2LONG_HANDLER_INCLUDED
 #define SEMWT2LONG_HANDLER_INCLUDED
 
-void semwt2long_handler(void);
+#include "gt_timer.h"
+
+void semwt2long_handler(TID tid, int4 len, void *);
 
 #endif /* SEMWT2LONG_HANDLER_INCLUDED */

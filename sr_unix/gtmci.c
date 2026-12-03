@@ -106,7 +106,7 @@ GBLREF	boolean_t		gtm_main_thread_id_set;
 GBLREF	char			gtm_dist[GTM_PATH_MAX];
 GBLREF	unsigned int		gtm_dist_len;
 GBLREF boolean_t		gtm_dist_ok_to_use;
-GTMTRIG_DBG_ONLY(GBLREF ch_ret_type (*ch_at_trigger_init)();)
+GTMTRIG_DBG_ONLY(GBLREF ch_fptr_type ch_at_trigger_init;)
 LITREF  gtmImageName            gtmImageNames[];
 GBLREF	io_pair			io_std_device;
 STATICDEF	unsigned int	gtmci_flags;

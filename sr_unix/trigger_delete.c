@@ -510,7 +510,7 @@ boolean_t trigger_delete_name(mval *trigger_rec, uint4 *trig_stats)
 			curr_name_len = (uint4)mv_curr_nam.str.len;
 			GTM_WHITE_BOX_TEST(WBTEST_HELPOUT_TRIGNAMBAD, curr_name_len, 32);
 			if (MAX_MIDENT_LEN < curr_name_len)
-			{	/* UUID: 30fefaf8-4e38-430c-a919-07dc861313a9 */
+			{	
 				if (UPDATE_CAN_RETRY(t_tries, t_fail_hist[t_tries]))
 					t_retry(cdb_sc_triggermod);
 				assert(WBTEST_ENABLED(WBTEST_HELPOUT_TRIGDEFBAD) || WBTEST_ENABLED(WBTEST_HELPOUT_TRIGNAMBAD));

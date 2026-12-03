@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2006-2024 Fidelity National Information	*
+ * Copyright (c) 2006-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -53,7 +53,7 @@ GBLREF	uint4			process_id;
 GBLREF	int			gtmsource_srv_count;
 GBLREF	gtmsource_options_t	gtmsource_options;
 GBLREF	boolean_t		is_src_server;
-GBLREF	void			(*call_on_signal)();
+GBLREF	void			(*call_on_signal)(int);
 GBLREF	boolean_t		holds_sem[NUM_SEM_SETS][NUM_SRC_SEMS];
 GBLREF	int			pool_init;
 GBLREF	gd_addr			*gd_header;
@@ -330,7 +330,7 @@ void gtmsource_stop(boolean_t exit)
 	return;
 }
 
-void gtmsource_sigstop(void)
+void gtmsource_sigstop(int sig)
 {
 	if (is_src_server)
 		gtmsource_stop(FALSE);

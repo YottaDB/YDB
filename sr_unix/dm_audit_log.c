@@ -587,7 +587,6 @@ int	dm_audit_log(mval *v, int src)
 	}
 	STRNCPY_STR(cmd, v->str.addr, v->str.len);
 	cmd[v->str.len] = '\0';
-	/* UUID: 1154e2c4-0b83-4349-9eaa-7c847a852d4a */
 	for (i = 0; i < v->str.len; i++)
 	{
 		if (('\n' == cmd[i]) || ('\r' == cmd[i]))

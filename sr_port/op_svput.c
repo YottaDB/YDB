@@ -201,7 +201,8 @@ void op_svput(int varnum, mval *v)
 			        save_mval_ptr->mvtype = MV_INT | MV_NM;
 				save_mval_ptr->str.len = 0;
 			}
-			if (!((0 >= (save_mval_ptr->m[1] / TPTIMEOUT_GRACE_RNDS)) || (TPTIMEOUT_MAX_TIME < save_mval_ptr->m[1])))
+			if (!((0 >= (save_mval_ptr->m[1] / TREF(tptimeout_intervals)))
+					|| (TPTIMEOUT_MAX_TIME < save_mval_ptr->m[1])))
 			        TREF(dollar_zmaxtptime) = save_mval_ptr->m[1];
 			if ((MVST_MVAL == mv_chain->mv_st_type) && (save_mval_ptr == &mv_chain->mv_st_cont.mvs_mval))
 			        POP_MV_STENT();

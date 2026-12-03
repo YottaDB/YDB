@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2005-2024 Fidelity National Information	*
+ * Copyright (c) 2005-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -63,6 +63,7 @@
 #include "wcs_flu.h"
 #include "wcs_mm_recover.h"	/* For CHECK_MM_DBFILEXT_REMAP_IF_NEEDED */
 #include "wcs_recover.h"
+#include "is_valid_regname.h"
 
 #ifdef __MVS__
 #include "gtm_zos_io.h"
@@ -166,6 +167,13 @@ void mupip_upgrade(void)
 	file = (CLI_PRESENT == cli_present("FILE"));
 	region = (CLI_PRESENT == cli_present("REGION")) || (CLI_PRESENT == cli_present("R"));
 	TREF(statshare_opted_in) = NO_STATS_OPTIN;	/* Do not open statsdb automatically when basedb is opened */
+	if (!file && !region)
+	{
+		if (is_valid_regname("WHAT"))
+			region = TRUE;
+		else
+			file = TRUE;
+	}
 	gvinit();				/* initialize gd_header (needed by the later call to mu_getlst) and gv_keysize */
 	if ((file == region) && (TRUE == file))
 		mupip_exit(ERR_MUQUALINCOMP);
@@ -174,7 +182,7 @@ void mupip_upgrade(void)
 		mu_gv_cur_reg_init();
 		seg = gv_cur_region->dyn.addr;
 		seg->fname_len = MAX_FN_LEN;
-		if (!cli_get_str("WHAT",  (char *)&seg->fname[0], &seg->fname_len))
+		if (!cli_get_str(WHATFILE, (char *)&seg->fname[0], &seg->fname_len))
 			mupip_exit(ERR_MUNODBNAME);
 		seg->fname[seg->fname_len] = '\0';
 		rptr = &single;		/* a dummy value that permits one trip through the loop */
@@ -184,7 +192,7 @@ void mupip_upgrade(void)
 		insert_region(gv_cur_region, &(grlist), NULL, SIZEOF(tp_region));
 	} else
 	{	/* Region required */
-		mu_getlst("WHAT", SIZEOF(tp_region));
+		mu_getlst(WHATREG, SIZEOF(tp_region));
 		rptr = grlist;	/* setup of grlist down implicitly by insert_region() called in mu_getlst() */
 		if (error_mupip)
 		{

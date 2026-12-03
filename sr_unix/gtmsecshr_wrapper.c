@@ -61,6 +61,7 @@
 #define GTM_DIST	"gtm_dist"
 #define GTM_WHITE_BOX_TEST_CASE_ENABLE	"gtm_white_box_test_case_enable"
 #define GTM_WHITE_BOX_TEST_CASE_NUMBER	"gtm_white_box_test_case_number"
+#define GTM_WHITE_BOX_TEST_CASE_COUNT	"gtm_white_box_test_case_count"
 #define	SUB_PATH_TO_GTMSECSHRDIR "/gtmsecshrdir"
 #define	REL_PATH_TO_CURDIR "."
 #define	REL_PATH_TO_GTMSECSHR "./gtmsecshr"
@@ -198,6 +199,7 @@ int main()
 	boolean_t	gtm_white_box_test_case_pass_envvars = FALSE;
 	char 		gtm_white_box_test_case_enable_val[MAX_ENV_VAR_VAL_LEN];
 	char 		gtm_white_box_test_case_number_val[MAX_ENV_VAR_VAL_LEN];
+	char		gtm_white_box_test_case_count_val[MAX_ENV_VAR_VAL_LEN];
 	int		rc;
 	sigset_t	mask;
 #	ifdef _AIX
@@ -217,7 +219,7 @@ int main()
 	OPENLOG("GTMSECSHRINIT", LOG_PID | LOG_CONS | LOG_NOWAIT, LOG_USER);
 #	ifdef _AIX
 #	ifdef DEBUG
-	/* Use some very simplistic processing to obtain values for $gtm_white_box_test_case_enable/number since we are basically
+	/* Use some very simplistic processing to obtain values for $gtm_white_box_test_case_enable/number/count since we are basically
 	 * standalone in this routine without the ability to call into other mumps routines. We fetch the value and convert it
 	 * numerically as best as possible. For the boolean enable flag, If it's non-zero - it's true else false. No errors raised
 	 * here for conversions.
@@ -230,7 +232,12 @@ int main()
 		{
 			env_var_ptr = getenv(GTM_WHITE_BOX_TEST_CASE_NUMBER);
 			if (NULL != env_var_ptr)
+			{
 				gtm_white_box_test_case_number = atoi(env_var_ptr);
+				env_var_ptr = getenv(GTM_WHITE_BOX_TEST_CASE_COUNT);
+				if (NULL != env_var_ptr)
+					gtm_white_box_test_case_count = atoi(env_var_ptr);
+			}
 		}
 	}
 #	endif /* DEBUG */
@@ -375,12 +382,29 @@ int main()
 		{
 			strcpy(gtm_white_box_test_case_number_val, env_var_ptr);
 			if (WBTEST_FORCE_SEMGETERROR == atoi(gtm_white_box_test_case_number_val))
+			{
 				if ((env_var_ptr = getenv(GTM_WHITE_BOX_TEST_CASE_ENABLE)))	/* Warning - assignment */
+				{
 					if (MAX_ALLOWABLE_LEN >= strlen(env_var_ptr))
 					{
 						gtm_white_box_test_case_pass_envvars = TRUE;
 						strcpy(gtm_white_box_test_case_enable_val, env_var_ptr);
 					}
+				}
+			} else if (WBTEST_SECSHR_FIELD_VALIDATION == atoi(gtm_white_box_test_case_number_val))
+			{	/* WBTEST_SECSHR_FIELD_VALIDATION relies on wb test case count to know which of the IPC field validation checks to test. */
+				if ((env_var_ptr = getenv(GTM_WHITE_BOX_TEST_CASE_ENABLE)))	/* Warning - assignment */
+				{
+					if (MAX_ALLOWABLE_LEN >= strlen(env_var_ptr))
+					{
+						gtm_white_box_test_case_pass_envvars = TRUE;
+						strcpy(gtm_white_box_test_case_enable_val, env_var_ptr);
+						if ((env_var_ptr = getenv(GTM_WHITE_BOX_TEST_CASE_COUNT))) /* Warning - assignment */
+							if (MAX_ALLOWABLE_LEN >= strlen(env_var_ptr))
+								strcpy(gtm_white_box_test_case_count_val, env_var_ptr);
+					}
+				}
+			}
 		}
 	}
 #	endif
@@ -419,6 +443,7 @@ int main()
 		{
 			setenv(GTM_WHITE_BOX_TEST_CASE_ENABLE, gtm_white_box_test_case_enable_val, TRUE);
 			setenv(GTM_WHITE_BOX_TEST_CASE_NUMBER, gtm_white_box_test_case_number_val, TRUE);
+			setenv(GTM_WHITE_BOX_TEST_CASE_COUNT, gtm_white_box_test_case_count_val, TRUE);
 		}
 #		endif
 #		ifdef _AIX

@@ -131,6 +131,8 @@ typedef struct io_desc_struct
 	bool				perm;		/* permanent	*/
 	bool				wrap;		/* if FALSE trunc */
 	boolean_t			fflf;		/* if TRUE "write #" emits FF+LF on disk files, otherwise bare LF */
+	boolean_t			mupintr;	/* interrupted by MUPIP/JOB */
+	boolean_t			ztimeout;	/* interrupted by $ZTIMEOUT */
 	enum io_dev_type		type;
 	enum io_dev_state		state;
 	struct
@@ -324,7 +326,6 @@ dev_dispatch_struct *io_get_fgn_driver(mstr *s);
 
 #define MAX_CHSET_NAME	64
 #define TAB_BUF_SZ	128
-#define READTIMESTR	"READ"
 
 LITREF unsigned char spaces_block[];
 

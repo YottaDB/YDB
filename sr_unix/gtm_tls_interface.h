@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2013-2023 Fidelity National Information	*
+ * Copyright (c) 2013-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -86,8 +86,10 @@
 #define GTMTLS_OP_VERIFY_LEVEL_CMPLMNT	0x7FFF0FFF /* 4SCA: 32bit complement */
 /* Check SSL_get_verify_result after SSL_connect and other useful places */
 #define GTMTLS_OP_VERIFY_LEVEL_CHECK	0x00001000
+/* Client checks given host on connect with SAN in server certificate */
+#define GTMTLS_OP_VERIFY_LEVEL_HOSTNAME	0x00002000
 /* Default VERIFY_LEVEL options */
-#define GTMTLS_OP_VERIFY_LEVEL_DEFAULT	GTMTLS_OP_VERIFY_LEVEL_CHECK
+#define GTMTLS_OP_VERIFY_LEVEL_DEFAULT	(GTMTLS_OP_VERIFY_LEVEL_CHECK | GTMTLS_OP_VERIFY_LEVEL_HOSTNAME)
 /* For socket level only - explicit SSL_set_client_CA_list has been done */
 #define GTMTLS_OP_CLIENT_CA	 	0x00010000
 /* CAfile or CApath processed */

@@ -38,6 +38,9 @@
 #include "gtm_time.h"
 #include "gtm_tls.h"
 #endif
+#ifdef DEBUG
+#include "util.h"
+#endif
 
 GBLREF spdesc		stringpool;
 GBLREF io_pair		io_curr_device;
@@ -494,13 +497,16 @@ void	op_fnzsocket(UNIX_ONLY_COMMA(int numarg) mval *dst, ...)
 			if (SOCKOPTIONS_SYSTEM < socketptr->options_state.alive)
 			{	/* user specified */
 				len += STRLEN(KEEPALIVE_STR);
-				if (0 == socketptr->keepalive)
+				if (0 >= socketptr->keepalive)
 					len++;		/* disabled */
-				else if (SOCKOPTIONS_SYSTEM < socketptr->options_state.idle)
-				{	/* if keepalive disabled skip keepidle */
-					len += STRLEN(KEEPIDLE_STR) + 1;	/* count = */
-					len += MAX_DIGITS_IN_INT;
+				if (0 < socketptr->keepidle)
+				{	/* '=' and keepidle digits appended after KEEPALIVE below */
+					len += 1 + MAX_DIGITS_IN_INT;
 				}
+#				ifdef DEBUG
+				if (WBTEST_ENABLED(WBTEST_ZSOCKET_OPTION))
+					util_out_print("WBTEST_ZSOCKET_OPTION : len = !UL", TRUE, len);
+#				endif
 			}
 			if (SOCKOPTIONS_SYSTEM < socketptr->options_state.sndbuf)
 			{

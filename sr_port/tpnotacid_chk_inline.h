@@ -33,30 +33,58 @@
 #include "deferred_events.h"
 #include "deferred_events_queue.h"
 #include "tp_timeout.h"
+#include "tp_frame.h"
 #ifdef DEBUG
 #include "change_reg.h"
+#include "gtm_ctype.h"
 #include "have_crit.h"		/* for the TPNOTACID_CHECK macro */
 #endif
 
 #define IS_TP_AND_FINAL_RETRY  (dollar_tlevel && (CDB_STAGNATE <= t_tries))
-#define MICROSECOND_DIGITS	6
 #define TPNOTACID_DEFAULT_TIME	300	/* default (in milliseconds) for tpnotacidtime */
 #define TPNOTACID_MAX_TIME	10000	/* maximum (in milliseconds) for tpnotacidtime */
 #define TPTIMEOUT_DEFAULT_TIME	30000	/* default (in milliseconds) for dollar_zmaxtptime */
 #define TPTIMEOUT_MAX_TIME	300000	/* maximum (in milliseconds) for dollar_zmaxtptime */
-#define TPTIMEOUT_GRACE_RNDS	5	/* out-of-crit passes for tp_timeout */
+#define TPTIME_DEF_INTVL	2	/* default zmaxtptime intervals */
+#define TPTIME_MAX_INTVL	10	/* maximum zmaxtptime intervals */
 #define TPNOTACID_DEF_MAX_TRIES	16	/* default TPNOTACID tries */
-#define TPNOTACID_LIM_MAX_TRIES	100	/* limit on TPNOTACID tries */
-#define NOTPNOTACID		"NA"	/* for users of MV_FORCE_MSTIMEOUT to supress TPNOACID check, e.g. ztimeout_routines */
+#define TPNOTACID_LIM_MAX_TRIES	5000	/* limit on TPNOTACID tries */
 #define TP_TIMER_ID (TID)&tp_start_timer/* TODO: move to tp_timeout.h */
 
-GBLREF	boolean_t	mupip_jnl_recover;
+GBLREF	boolean_t	mupip_jnl_recover, tp_timeout_set_xfer;
 GBLREF	tp_region	*tp_reg_list;
-GBLREF	unsigned int	t_tries;
 GBLREF	uint4		dollar_tlevel, dollar_trestart;
+GBLREF	unsigned char	*tpstackbase;
+GBLREF	unsigned int	t_tries;
+
+#define	TAB_TPNOTACID_TYPE(A, B)	A,
+enum tpnotacid_type
+{
+#	include "tab_tpnotacid_type.h"
+	tpnotacid_type_count
+};
+#undef TAB_TPNOTACID_TYPE
+
+#define	TAB_TPNOTACID_TYPE(A, B)	B,
+static const char *tpnotacid_type_str[] =
+{
+#	include "tab_tpnotacid_type.h"
+};
+#undef TAB_TPNOTACID_TYPE
 
 error_def(ERR_TPNOTACID);
-error_def(ERR_TPTIMEOUT);
+
+#define TP_TIMEOUT_SET_XFER paranoid_tp_set_xfer()
+
+static inline void paranoid_tp_set_xfer()
+{
+	tp_timeout_set_xfer = xfer_set_handlers(tptimeout, 0, FALSE);
+	if (!tp_timeout_set_xfer)
+	{	/* if attempt to schedule tptimeout fails, set the associated timer to make last try in 1 msec */
+		assert(tp_timeout_set_xfer);					/* expecting schedule to work */
+		tp_start_timer(1);
+	}
+}
 
 #define	TP_REL_CRIT_ALL_REG tp_rel_crit_all_reg()
 
@@ -99,55 +127,179 @@ MBSTART {													\
 	}													\
 } MBEND
 
+#define GET_MASTER_TSTART(RES) get_master_tstart(RES)
+/* picks up the master TSTART  restart_pc/routine from from tp_frame structure in the tp stack
+ * fills input mstr result to an available, zposition otherwise with "-"
+ * uses a single TREF mstr, but that's OK because there can be only one most recent TSTART
+ */
+static inline void get_master_tstart(mstr *result)
+{
+	tp_frame	*tf_ptr;
+	unsigned char	*out;
+	DCL_THREADGBL_ACCESS;
+
+	SETUP_THREADGBL_ACCESS;
+	assert(dollar_tlevel && (NULL != tpstackbase));
+	tf_ptr = (tp_frame *)(tpstackbase - sizeof(tp_frame));
+	assert(NULL != tf_ptr);
+	out = (unsigned char *)&TREF(tstart_buff);
+	if (ADDR_IN_CODE(tf_ptr->restart_pc, tf_ptr->rvector))		/* if success return, then format entryref */
+		out = symb_line(tf_ptr->restart_pc, (unsigned char *)&TREF(tstart_buff), MAX_ENTRYREF_LEN, NULL, tf_ptr->rvector);
+	if ((unsigned char *)&TREF(tstart_buff) < out)
+	{	/* symb_line found a location */
+		result->addr = (char*)&TREF(tstart_buff);
+		result->len = INTCAST(out - (unsigned char *)&TREF(tstart_buff));
+	} else
+	{	/* no position available */
+		result->addr = (char *)"-";
+		result->len = STR_LIT_LEN("-");
+	}
+	return;
+}
+
+#define GET_TS_POSITION(RES) get_tstart_zpos(RES)
+/* picks up the most recent TSTART  mpc/routine from from ts_pos structure at the base of the tp stack
+ * fills input mstr result to an available, zposition otherwise with "-"
+ * uses a single TREF mstr, but that's OK because there can be only one most recent TSTART
+ */
+static inline void get_tstart_zpos(mstr *result)
+{
+	ts_pos		*ts_pos_ptr;
+	unsigned char	*out;
+	DCL_THREADGBL_ACCESS;
+
+	SETUP_THREADGBL_ACCESS;
+	assert(dollar_tlevel && (NULL != tpstackbase));
+	ts_pos_ptr = (ts_pos *)(tpstackbase);
+	assert(NULL != ts_pos_ptr);
+	out = (unsigned char *)&TREF(tspos_buff);
+	if (ADDR_IN_CODE(ts_pos_ptr->mpc, ts_pos_ptr->rvector))		/* if success return, then format entryref */
+		out = symb_line(ts_pos_ptr->mpc, (unsigned char *)&TREF(tspos_buff), MAX_ENTRYREF_LEN, NULL, ts_pos_ptr->rvector);
+	if ((unsigned char *)&TREF(tspos_buff) < out)
+	{	/* symb_line found a location */
+		result->addr = (char*)&TREF(tspos_buff);
+		result->len = INTCAST(out - (unsigned char *)&TREF(tspos_buff));
+	} else
+	{	/* no position available */
+		result->addr = (char *)"-";
+		result->len = STR_LIT_LEN("-");
+	}
+	return;
+}
+
+STATICDEF	int4	nag;
+
 #define	TPNOTACID_CHECK(CALLER_STR) if (dollar_tlevel) tpnotacid_check(CALLER_STR);
 
-STATICDEF char	*last_caller, *last_zpos_addr;
-
-static inline void tpnotacid_check(char* caller_str)
+static inline void tpnotacid_check(enum tpnotacid_type caller_str)
 {
-	mval	zpos;
-	uint4	cslen, tries;
+	int4		time;
+	mstr		tspos_pos, tstrt_pos;
+	mval		zpos;
+	uint4		cslen;
+#	ifdef DEBUG
+	const char	*cptr;
+	uint4		ccnt;
+#	endif
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
 	DEBUG_ONLY(zpos.str.addr = NULL);
 	assert(dollar_tlevel);
-	if ((tries = TREF(tpnotacidtries)) && !dollar_trestart)			/* WARNING: assignment */
-		return;								/* 1st try gets a pass except under "audit" */
+	assert((0 != (TREF(tp_deadline)).at_usec) || (0 != (TREF(tp_deadline)).at_sec));
+	if (!dollar_trestart && TREF(tpnotacidtries))
+		return;									/* 1st try gets pass except under "audit" */
 	if (CDB_STAGNATE <= t_tries)
 	{	/* release held DB crit(s) first */
 		TP_REL_CRIT_ALL_REG;
 		TP_FINAL_RETRY_DECREMENT_T_TRIES_IF_OK;
+	} else if (TREF(tpnotacidtries))
+		return;
+	if (!nag)
+		nag = (TREF(tpnotacidtries) - CDB_STAGNATE) / 3;
+	cslen = strlen(tpnotacid_type_str[caller_str]);
+#	ifdef DEBUG
+	for (cptr = tpnotacid_type_str[caller_str], ccnt = cslen - 1; 0 < ccnt; cptr++, ccnt--)
+		assert(ISPRINT_ASCII(*cptr));
+#	endif
+	switch (caller_str)
+	{
+	case FORMATTIMESTR:
+	case HANGTIMESTR:
+	case JOBTIMESTR:
+	case LOCKTIMESTR:
+	case OPENTIMESTR:
+	case READTIMESTR:
+	case ZALLOCTIMESTR:
+		time = TREF(tpnotacidtime);
+		break;
+	case DIRECTMODESTR:
+	case EXCALLSTR:
+	case LOCKGCINTP:
+	case ZEDITSTR:
+	case ZSYSTEMSTR:
+	case NOTPNOTACID:								/* valid though time is no matter */
+		time = 0;
+		break;
+	default:
+		assert(NOTPNOTACID == caller_str);					/* indicating assert reason */
+		return;									/* safe if pro */
 	}
-	if ((CDB_STAGNATE <= dollar_trestart) || !tries)
-	{	/* syslog message treats 0 == tries like an "audit" request */
-		getzposition(&zpos);
-		if ((last_zpos_addr != zpos.str.addr) && (last_caller != caller_str))
-		{	/* nag limited to change from last one */
-			send_msg_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_TPNOTACID, 6, LEN_AND_STR(caller_str), zpos.str.len,
-				zpos.str.addr, TREF(tpnotacidtime), dollar_trestart);
-			last_zpos_addr = zpos.str.addr;
-			last_caller = caller_str;
-		}	/* send_msg might get duplicated but not considered likely or a problem */
-		if (dollar_trestart > (tries ? tries : TPNOTACID_DEF_MAX_TRIES))
-		{	/* hard limit; tries rarely zero as that is intended as a way of discovering not acid code */
-			assert(zpos.str.addr);
-			send_msg_csa(CSA_ARG(NULL) VARLSTCNT(8) MAKE_MSG_ERROR(ERR_TPNOTACID), 6, LEN_AND_STR(caller_str),
-				zpos.str.len, zpos.str.addr, TREF(tpnotacidtime), dollar_trestart);
-			cslen = strlen(caller_str);	/* for reasons not identified 2nd LEN_AND_STR produced unreliable length */
-			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(8) MAKE_MSG_ERROR(ERR_TPNOTACID), 6, cslen, caller_str, zpos.str.len,
-				zpos.str.addr, TREF(tpnotacidtime), dollar_trestart);
+	GET_MASTER_TSTART(&tstrt_pos);
+	GET_TS_POSITION(&tspos_pos);
+	getzposition(&zpos);
+	assert((CDB_STAGNATE < TREF(tpnotacidtries)) || (0 == TREF(tpnotacidtries)));
+	if (!TREF(tpnotacidtries) || (dollar_trestart > TREF(tpnotacidtries)))
+	{	/* audit or hard limit*/
+		assert(zpos.str.addr);
+		send_msg_csa(CSA_ARG(NULL) VARLSTCNT(15) MAKE_MSG_ERROR(ERR_TPNOTACID), 13,
+			cslen, tpnotacid_type_str[caller_str], RTS_ERROR_MSTR(&zpos.str), dollar_trestart, TREF(tpnotacidtries),
+			time, RTS_ERROR_MSTR(&tstrt_pos), RTS_ERROR_MSTR(&tspos_pos), RTS_ERROR_MSTR(&(TREF(logtag_value))));
+		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(15) MAKE_MSG_ERROR(ERR_TPNOTACID), 13,
+			cslen, tpnotacid_type_str[caller_str], RTS_ERROR_MSTR(&zpos.str), dollar_trestart, TREF(tpnotacidtries),
+			time, RTS_ERROR_MSTR(&tstrt_pos), RTS_ERROR_MSTR(&tspos_pos), RTS_ERROR_MSTR(&(TREF(logtag_value))));
+		assert(FALSE);
+	}
+	assert((CDB_STAGNATE < TREF(tpnotacidtries)) && (0 != TREF(tpnotacidtries)));
+	if ((CDB_STAGNATE == dollar_trestart) || (nag == dollar_trestart) || ((2 * nag) == dollar_trestart))	/* nag at thirds */
+		send_msg_csa(CSA_ARG(NULL) VARLSTCNT(15) ERR_TPNOTACID, 13,
+			cslen, tpnotacid_type_str[caller_str], RTS_ERROR_MSTR(&zpos.str), dollar_trestart, TREF(tpnotacidtries),
+			time, RTS_ERROR_MSTR(&tstrt_pos), RTS_ERROR_MSTR(&tspos_pos), RTS_ERROR_MSTR(&(TREF(logtag_value))));
+}
+
+#define TPTIMEOUT_CHECK_EXPIRY if (dollar_tlevel) tptimeout_check_expiry();
+
+static inline void tptimeout_check_expiry(void)
+{
+	ABS_TIME	now;
+	DCL_THREADGBL_ACCESS;
+
+	SETUP_THREADGBL_ACCESS;
+	assert(dollar_tlevel);
+	if ((0 != (TREF(tp_deadline)).at_usec) || (0 != (TREF(tp_deadline)).at_sec))
+	{	/* deadline already established - check if transaction exceeded it */
+		sys_get_curr_time_coarse(&now);					/* coarse monotonic clock 1-4 ms accuracy: Linux */
+		if (0 <= abs_time_comp(&now, &TREF(tp_deadline)))
+		{	/* passed deadline */
+			TREF(tptime_intervals_left) = 0;
+			TP_TIMEOUT_SET_XFER;
 		}
+	} else
+	{	/* relying on being not too long into the transaction, approximate deadline so as not to burden every TSTART */
+		sys_get_curr_time_coarse(&TREF(tp_deadline));
+		add_int_to_abs_time(&TREF(tp_deadline), TREF(dollar_zmaxtptime), &(TREF(tp_deadline)));	/* $ZMAXTPTIME millisecs */
 	}
 }
 
 #define MV_FORCE_MSTIMEOUT(TMV, TMS, NOTACID) mv_force_mstimeout(TMV, TMS, NOTACID)
 
-static inline void mv_force_mstimeout(mval* tmv, int4* tms, char* notacid)
+static inline void mv_force_mstimeout(mval* tmv, int4* tms, enum tpnotacid_type notacid)
 {
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
+	if (dollar_tlevel)
+		TPTIMEOUT_CHECK_EXPIRY;
 	MV_FORCE_NUM(tmv);
 	if (NO_M_TIMEOUT == tmv->m[1])
 		*tms = NO_M_TIMEOUT;
@@ -166,64 +318,8 @@ static inline void mv_force_mstimeout(mval* tmv, int4* tms, char* notacid)
 		if (0 > *tms)
 			*tms = 0;
 	}
-	if ((TREF(tpnotacidtime) < *tms) && (STRNCMP_LIT(notacid, "NA")))	/* no TPNOTACID for ZTIMEOUT */
+	if ((TREF(tpnotacidtime) < *tms) && (NOTPNOTACID != notacid))	/* no TPNOTACID for ZTIMEOUT */
 		TPNOTACID_CHECK(notacid);
-}
-#define TPTIMEOUT_POST_CALLG(SAFE, PRE_TIME, GRACE_IN) tptimeout_post_callG(SAFE, PRE_TIME, GRACE_IN)
-
-static inline void tptimeout_post_callG(boolean_t safe, ABS_TIME b_time, int grace_in)
-{      /* manage tptimeout processing after potential disruption in signal handling due to C or Java callout from op_fnfgncal.c */
-	ABS_TIME	e_time, ex_time;
-	boolean_t       popped;
-	int		mlen, prior_grace;
-	unsigned char	buff[MAXNUMLEN + 2], *cps, *cpm, *cpp;
-	DCL_THREADGBL_ACCESS;
-
-	SETUP_THREADGBL_ACCESS;
-	DBGDFRDEVNT((stderr, "TP lev: %d; safe: %d; grace_in: %d grace_cur: %d\n", dollar_tlevel, safe, grace_in,
-		TREF(tptimeout_grace_periods)));
-	popped = grace_in > (prior_grace = TREF(tptimeout_grace_periods));	/* timer is popping - no need for loop below */
-	if (dollar_tlevel && prior_grace && !popped && (CDB_STAGNATE > dollar_trestart))
-	{       /* timer has not popped during external code */
-		sys_get_curr_time(&e_time);					/* time ending / returning from external code */
-		do
-		{       /* find out how many grace periods the external code burned */
-			assert(TPTIMEOUT_GRACE_RNDS >= TREF(tptimeout_grace_periods)
-				&& (TPTIMEOUT_MAX_TIME >= TREF(dollar_zmaxtptime)));
-			add_int_to_abs_time(&b_time, TREF(dollar_zmaxtptime) / TPTIMEOUT_GRACE_RNDS , &b_time);
-			DBGDFRDEVNT((stderr, "begin time + zmaxtptime*.2: %ld. %ld; compare: %d\n", b_time.at_sec, b_time.at_usec,
-				abs_time_comp(&e_time, &b_time)));
-			if (1 != abs_time_comp(&e_time, &b_time) || !(--(TREF(tptimeout_grace_periods))))
-				break;						/* this grace period has not expired or hit 0 */
-			ex_time = sub_abs_time(&e_time, &b_time);		/* time in external code */
-			memset(buff, 0, sizeof buff);				/* <NUL> fill */
-			cps = buff;
-			cps = i2asc(cps, ex_time.at_sec);			/* seconds */
-			*cps++ = '.';
-			cpm = i2asc(cps, ex_time.at_usec);			/* microseconds */
-			mlen = (cpm - cps);					/* microsecond length */
-			assert(mlen && (mlen <= MICROSECOND_DIGITS));
-			cpp = cps + (MICROSECOND_DIGITS - mlen);		/* where the usecs need to be */
-			memmove(cpp, cps, mlen);				/* place them properly */
-			memset(cps, '0', MICROSECOND_DIGITS - mlen);		/* zero fill from decimal point to actual usec */
-			DBGDFRDEVNT((stderr,"grace: %d; b_time: %ld. %ld; e_time: %ld. %ld; ex_time: %s\n",
-				TREF(tptimeout_grace_periods), b_time.at_sec, b_time.at_usec, e_time.at_sec, e_time.at_usec, buff));
-			send_msg_csa(CSA_ARG(NULL) VARLSTCNT(10) ERR_TPTIMEOUT, 8, dollar_trestart,
-				TPTIMEOUT_GRACE_RNDS - TREF(tptimeout_grace_periods),
-				RTS_ERROR_STRING(buff), RTS_ERROR_LITERAL("sec. external call"), RTS_ERROR_LITERAL(""));
-		} while (0 < TREF(tptimeout_grace_periods));
-		prior_grace = TREF(tptimeout_grace_periods);
-		DBGDFRDEVNT((stderr, "ending with grace: %d\n", TREF(tptimeout_grace_periods)));
-	}
-	check_for_timer_pops(!safe);
-	if (dollar_tlevel
-		&& (0 == prior_grace)						/* in the last grace period */
-		&& (prior_grace == TREF(tptimeout_grace_periods)))		/* no pop from check */
-	{       /* may have lost original timer, timer math is painful and this is already running long, so fake expiration */
-		DBGDFRDEVNT((stderr, "preemtive expire\n"));
-		cancel_timer(TP_TIMER_ID);	/* TODO: do icky math or expose/use code to find timer, as this can shorten time */
-		tp_expire_now();		/* this either restarts the timer or does the deferred logic cleanup */
-	}
 }
 
 #endif /* TPNOTACID_CHK_INLINE_INCLUDED */

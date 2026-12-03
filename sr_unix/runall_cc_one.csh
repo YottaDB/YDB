@@ -1,7 +1,7 @@
 #!/usr/local/bin/tcsh -f
 #################################################################
 #								#
-# Copyright (c) 2015-2021 Fidelity National Information		#
+# Copyright (c) 2015-2026 Fidelity National Information		#
 # Services, Inc. and/or its subsidiaries. All rights reserved.	#
 #								#
 #	This source code contains the intellectual property	#
@@ -58,16 +58,11 @@ if ($linkonly == 0) then
 		endif
 	else if ($ext == "msg") then
 		echo "$gtm_src/$file.$ext   ---->  $gtm_obj/${file}_ctl.c  ---->  $gtm_obj/${file}_ctl.o"
-		# gtm_startup_chk requires gtm_dist setup
-		rm -f ${file}_ctl.c ${file}_ansi.h	# in case an old version is lying around
-		set real_gtm_dist = "$gtm_dist"
+		rm -f ${file}_ctl.c $gtm_inc/${file}_ansi.h	# in case an old version is lying around
 		if ($?gtmroutines) set save_gtmroutines = "$gtmroutines"
-		setenv gtm_dist "$gtm_root/$gtm_curpro/pro"
 		setenv gtmroutines "$gtm_obj($gtm_pct)"
-		$gtm_root/$gtm_curpro/pro/mumps -run msg $gtm_src/$file.msg
+		awk -v copyrightfile=$gtm_tools/copyright.txt -f $gtm_tools/msgconvert.awk $gtm_src/$file.msg
 		if (0 != $status) @ runall_status = $status
-		setenv gtm_dist "$real_gtm_dist"
-		unset real_gtm_dist
 		if ($?save_gtmroutines) setenv gtmroutines "$save_gtmroutines"
 		\mv -f ${file}_ctl.c $gtm_src/${file}_ctl.c
 		if ( -f ${file}_ansi.h ) then

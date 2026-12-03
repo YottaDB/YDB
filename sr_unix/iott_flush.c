@@ -107,8 +107,9 @@ void iott_flush(io_desc *io_ptr)
 	REVERT_GTMIO_CH(&io_ptr->pair, ch_set);
 }
 
-void iott_flush_time(TID id, int4 hd_len, io_desc **io_ptr_parm)
+void iott_flush_time(TID id, int4 hd_len, void *io_ptr_parm_vp)
 {
+	io_desc		**io_ptr_parm = io_ptr_parm_vp;
 	io_desc		*io_ptr, *flush_parm;
 	d_tt_struct	*tt_ptr;
 	boolean_t	flush_immediately;

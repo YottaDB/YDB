@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2022 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -51,6 +51,7 @@ typedef union
 	mstr			str;
 } viewparm;
 
+#define LOGTAG_VALUE_MAXLEN 15
 #define VTP_NULL 1
 #define VTP_VALUE 2
 #define VTP_DBREGION 4

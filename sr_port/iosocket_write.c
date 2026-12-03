@@ -395,13 +395,16 @@ ssize_t iosocket_output_buffer(socket_struct *socketptr)
 	return status;
 }
 
-void iosocket_output_timed(socket_struct *socketptr);
+void iosocket_output_timed(TID tid, int4 hd_len, void *socketptr_vp);	/* Passed socket_struct *socketptr */
 
-void iosocket_output_timed(socket_struct *socketptr)
+void iosocket_output_timed(TID tid, int4 hd_len, void *socketptr_vp)
 {
-	ssize_t	status, written;
-	size_t	length;
+	socket_struct	**socketptr_ptr = socketptr_vp;
+	socket_struct	*socketptr = *socketptr_ptr;
+	ssize_t		status, written;
+	size_t		length;
 
+	assert((socket_struct *)tid == socketptr);
 	socketptr->obuffer_timer_set = FALSE;
 	if (!socketptr->obuffer_output_active && (0 < socketptr->obuffer_length))
 	{	/* no current writer so output the buffer */
@@ -417,7 +420,7 @@ void iosocket_output_timed(socket_struct *socketptr)
 		assert(0 != socketptr->obuffer_flush_time);
 		socketptr->obuffer_timer_set = TRUE;
 		start_timer((TID)socketptr, socketptr->obuffer_flush_time, iosocket_output_timed,
-			SIZEOF(socketptr), (char *)&socketptr);
+				SIZEOF(socketptr), &socketptr);
 	}
 }
 
@@ -453,7 +456,7 @@ ssize_t	iosocket_write_buffered(socket_struct *socketptr, char *buffer, size_t l
 			*written = length;
 			socketptr->obuffer_timer_set = TRUE;
 			start_timer((TID)socketptr, socketptr->obuffer_flush_time, iosocket_output_timed,
-				SIZEOF(socketptr), (char *)&socketptr);
+					SIZEOF(socketptr), &socketptr);
 		} else if (0 == socketptr->obuffer_flush_time)
 		{
 			obuffered_len = socketptr->obuffer_length;
@@ -507,7 +510,7 @@ void	iosocket_write_real(const unmanaged_mstr *v, boolean_t convert_output)
 	}
 	if (dsocketptr->n_socket <= dsocketptr->current_socket)
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(4) ERR_CURRSOCKOFR, 2, dsocketptr->current_socket, dsocketptr->n_socket);
-	if (dsocketptr->mupintr)
+	if (iod->mupintr)
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZINTRECURSEIO);
 	socketptr = dsocketptr->socket[dsocketptr->current_socket];
 	ENSURE_DATA_SOCKET(socketptr);

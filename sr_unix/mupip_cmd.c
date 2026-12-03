@@ -127,8 +127,10 @@ static CLI_ENTRY mup_downgrade_dbver_qual[] = {		/* DOWNGRADE -DBVER */
 };
 
 static	CLI_PARM mup_dumpfhead_parm[] = {
-{ "WHAT", "File or Region: ", PARM_REQ},
-{ "", "",           		PARM_REQ}
+{ "WHAT",     "File or Region: ", PARM_REQ},
+{ "WHATFILE", "File: ",           PARM_REQ},
+{ "WHATREG",  "Region: ",         PARM_REQ},
+{ "", "",                         PARM_REQ}
 };
 
 static CLI_ENTRY mup_dumpfhead_qual[] = {		/* DUMP -FHEAD */
@@ -330,8 +332,10 @@ static	CLI_ENTRY	mup_ftok_qual[] = {		/* FTOK */
 };
 
 static	CLI_PARM	mup_integ_parm[] = {
-{ "WHAT", "File or Region: ", PARM_REQ},
-{ "", "",                     PARM_REQ}
+{ "WHAT",     "File or Region: ", PARM_REQ},
+{ "WHATFILE", "File: ",           PARM_REQ},
+{ "WHATREG",  "Region: ",         PARM_REQ},
+{ "", "",                         PARM_REQ}
 };
 
 static readonly CLI_PARM mup_integ_map_parm[] = {
@@ -698,9 +702,11 @@ static	CLI_ENTRY	mup_restore_qual[] = {	/* RESTORE */
 };
 
 static	CLI_PARM	mup_rundown_parm[] = {
-{ "R_OR_F_NAME", "File or Region: ", PARM_REQ},
-{ "WHAT",        "Dir: ",            PARM_REQ}, /* required when rundown and relinkctl called together*/
-{ "", "", PARM_REQ}
+{ "WHAT",     "File or Region: ", PARM_REQ},
+{ "WHATDIR",  "Dir: ",            PARM_REQ}, /* required when rundown and relinkctl called together*/
+{ "WHATFILE", "File: ",           PARM_REQ},
+{ "WHATREG",  "Region: ",         PARM_REQ},
+{ "", "",                         PARM_REQ}
 };
 
 /* Note: "R" is a duplicate of "REGION". It is there so -R usages continue to be treated as -REGION and not have an
@@ -717,8 +723,10 @@ static	CLI_ENTRY	mup_rundown_qual[] = {		/* RUNDOWN */
 };
 
 static	CLI_PARM	mup_set_parm[] = {
-{ "WHAT", "File or Region: ", PARM_REQ},
-{ "", "",                     PARM_REQ}
+{ "WHAT",     "File or Region: ", PARM_REQ},
+{ "WHATFILE", "File: ",           PARM_REQ},
+{ "WHATREG",  "Region: ",         PARM_REQ},
+{ "", "",                         PARM_REQ}
 };
 
 static readonly CLI_PARM mup_set_ftime_parm[] = {
@@ -816,8 +824,10 @@ static	CLI_ENTRY	mup_upgrade_qual[] = {		/* UPGRADE */
 };
 
 static	CLI_PARM	mup_upgrade_parm[] = {
-{"WHAT", "File or Region: ", PARM_REQ},
-{ "",	"",		     PARM_REQ}
+{ "WHAT",     "File or Region: ", PARM_REQ},
+{ "WHATFILE", "File: ",           PARM_REQ},
+{ "WHATREG",  "Region: ",         PARM_REQ},
+{ "", "",                         PARM_REQ}
 };
 
 static	CLI_PARM	mup_downgrade_parm[] = {

@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2006-2025 Fidelity National Information	*
+ * Copyright (c) 2006-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -165,7 +165,7 @@ typedef struct jnlpool_ctl_struct_struct
 	 * compiler optimization, forcing fresh load on every access.
 	 *
 	 * It also seems worthwhile to note that code, including an assert in jnlpool_init.c expects this structure to be
-	 * a multiple of 16 bytes, so watch the padding. 
+	 * a multiple of 16 bytes, so watch the padding.
 	 */
 	replpool_identifier	jnlpool_id;
 	gtm_uint64_t		contig_addr;		/* Virtual address after which all subsequent records are known to be
@@ -766,7 +766,7 @@ void		gtmsource_end(void);
 void		gtmsource_exit(int exit_status);
 void		gtmsource_seqno_init(boolean_t this_side_std_null_coll);
 void		gtmsource_stop(boolean_t exit);
-void		gtmsource_sigstop(void);
+void		gtmsource_sigstop(int);
 boolean_t	jnlpool_hasnt_overflowed(jnlpool_ctl_ptr_t jctl, gtm_uint64_t jnlpool_size, qw_num read_addr);
 void		jnlpool_detach(void);
 void		jnlpool_init(jnlpool_user pool_user, boolean_t gtmsource_startup, boolean_t *jnlpool_creator, gd_addr *gd_ptr);
@@ -779,7 +779,7 @@ void		gtmsource_reinit_logseqno(void);
 void		gtmsource_rootprimary_init(seq_num start_seqno);
 int		gtmsource_needrestart(void);
 int		gtmsource_losttncomplete(void);
-void		gtmsource_jnl_release_timer(TID tid, int4 interval_len, int *interval_ptr);
+void		gtmsource_jnl_release_timer(TID tid, int4 interval_len, void *interval_ptr_vp);	/* Passed int *interval_ptr */
 int		gtmsource_start_jnl_release_timer(void);
 int		gtmsource_stop_jnl_release_timer(void);
 void		gtmsource_onln_rlbk_clnup(void);

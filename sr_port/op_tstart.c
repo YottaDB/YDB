@@ -118,7 +118,7 @@ GBLREF	unsigned char		*tstart_readdr;
 
 #define NORESTART -1
 #define ALLLOCAL  -2
-#define TP_STACK_SIZE ((TP_MAX_NEST + 1) * SIZEOF(tp_frame))	/* Size of TP stack frame with no-overflow pad */
+#define TP_STACK_SIZE ((TP_MAX_NEST + 1) * sizeof(tp_frame) + sizeof(ts_pos))	/* Size of TP stack frame with no-overflow pad */
 
 void	op_tstart(int implicit_flag, ...) /* value of $T when TSTART */
 {
@@ -136,6 +136,7 @@ void	op_tstart(int implicit_flag, ...) /* value of $T when TSTART */
 	mv_stent		*mv_st_ent, *mvst_tmp, *mvst_prev;
 	stack_frame		*fp, *fp_fix;
 	tp_frame		*tf;
+	ts_pos			*ts_pos_ptr;
 	unsigned char		*old_sp, *top, *tstack_ptr, *ptrstart, *ptrend, *ptrinvalidbegin;
 	unsigned int 	ptemp_cnt;
 	va_list			varlst, lvname;
@@ -433,16 +434,18 @@ void	op_tstart(int implicit_flag, ...) /* value of $T when TSTART */
 	{
 		tstack_ptr = (unsigned char *)malloc(TP_STACK_SIZE);
 		memset(tstack_ptr, 0, TP_STACK_SIZE);
-		tp_sp = tpstackbase = tstack_ptr + TP_STACK_SIZE;
+		tp_sp = tpstackbase = tstack_ptr + TP_STACK_SIZE - sizeof(ts_pos);    /* ts_pos sits @tpstackbase under 1st frame*/
 		tpstacktop = tstack_ptr;
 		tp_pointer = NULL;
 	}
 	/* Add a new tp_frame in the TP stack */
 	DBGRFCT((stderr, "\n\n********* op_tstart: *** Entering $TLEVEL = %d\n", dollar_tlevel + 1));
-	tf = (tp_frame *)(tp_sp -= SIZEOF(tp_frame));
+	tf = (tp_frame *)(tp_sp -= sizeof(tp_frame));
+	ts_pos_ptr = (ts_pos *)(tpstackbase);
 	assert((unsigned char *)tf > tpstacktop);	/* Block should lie entirely within tp stack area */
-	tf->restart_pc = fp->mpc;
+	tf->restart_pc = ts_pos_ptr->mpc = fp->mpc;
 	tf->restart_ctxt = fp->ctxt;
+	tf->rvector = ts_pos_ptr->rvector = fp->rvector;
 	tf->fp = fp;
 	tf->serial = serial;
 	tf->trans_id.umval = tid->umval;
@@ -712,12 +715,13 @@ void	op_tstart(int implicit_flag, ...) /* value of $T when TSTART */
 		else
 			si->tlvl_info_head = new_tli;
 	}
-	/* If starting first TP level, also start TP timer if set to non-default value */
+	/* If starting first TP level, also start TP timer */
 	assert(0 < TREF(dollar_zmaxtptime));
 	if (1 == dollar_tlevel)
 	{
-		TREF(tptimeout_grace_periods) = TPTIMEOUT_GRACE_RNDS;
-		(*tp_timeout_start_timer_ptr)(TREF(dollar_zmaxtptime) / TPTIMEOUT_GRACE_RNDS);
+		TREF(tptime_intervals_left) = TREF(tptimeout_intervals);
+		(*tp_timeout_start_timer_ptr)(TREF(dollar_zmaxtptime) / TREF(tptimeout_intervals));
+		(TREF(tp_deadline)).at_usec = (TREF(tp_deadline)).at_sec = 0;
 	}
 	DBGRFCT((stderr, "\nop_tstart: complete\n"));
 }

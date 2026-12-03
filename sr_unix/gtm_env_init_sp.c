@@ -56,6 +56,7 @@
 #include "eintr_wrappers.h"
 #include "utfcgr.h"
 #include "gtm_reservedDB.h"
+#include "ftok_sems.h"
 
 #define	DEFAULT_NON_BLOCKED_WRITE_RETRIES	10	/* default number of retries */
 #ifdef __MVS__
@@ -120,6 +121,7 @@ error_def(ERR_INVLINKTMPDIR);
 error_def(ERR_INVTMPDIR);
 error_def(ERR_ARCTLMAXHIGH);
 error_def(ERR_ARCTLMAXLOW);
+error_def(ERR_TRNLOGFAIL);
 
 void	gtm_env_init_sp(void)
 {	/* Unix only environment initializations */
@@ -551,4 +553,22 @@ void	gtm_env_init_sp(void)
 		assert(0 == status);
 	}
 	assert(MAX_STATSDIR_LEN >= trans.len);
+
+	/* Check for gtm_ftok_mode settings.  Default if not set or badly set */
+	val.addr = GTM_FTOK_MODE;
+	val.len = SIZEOF(GTM_FTOK_MODE) - 1;
+	TREF(gtm_ftok_mode) = trans_numeric(&val, &is_defined, FALSE);
+	if (!is_defined)
+		TREF(gtm_ftok_mode) = FTOK_SEM_LEGACY;	/* historical behavior but with rw validation */
+	else
+	{
+		/* On range error set to default and log message */
+		if ((FTOK_SEM_LEGACY < TREF(gtm_ftok_mode)) || (FTOK_SEM_EXACT > TREF(gtm_ftok_mode)))
+		{
+			TREF(gtm_ftok_mode) = FTOK_SEM_LEGACY;
+			send_msg_csa(CSA_ARG(NULL) VARLSTCNT(5) ERR_TRNLOGFAIL, 2, val.len, val.addr, ERANGE);
+		}
+	}
+
+
 }

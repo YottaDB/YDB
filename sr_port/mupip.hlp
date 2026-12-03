@@ -853,12 +853,16 @@
 
    $ mupip dumpfhead -file mumps.dat
 
-   This command lists information about the database file mumps.dat in the
+   $ mupip dumpfhead mumps.dat
+
+   These commands list information about the database file mumps.dat in the
    current working directory.
 
    $ mupip dumpfhead -region "*"
 
-   This command lists information about all the database files mapped by the
+   $ mupip dumpfhead "*"
+
+   This commands list information about all the database files mapped by the
    global directory specified by $gtmgbldir.
 
 2 ENDIANCVT
@@ -1573,8 +1577,8 @@
 2 HASH
    HASH
 
-   Uses a 128 bit hash based on the MurmurHash3 algorithm to provide provides
-   the hash of source files from the command line.
+   Uses a 128 bit hash based on the MurmurHash3 algorithm to provide the hash
+   of source files from the command line.
 
    The format of the MUPIP HASH command is:
 

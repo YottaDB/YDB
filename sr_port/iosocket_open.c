@@ -154,13 +154,13 @@ short	iosocket_open(io_log_name *dev, mval *pp, int file_des, mval *mspace, int4
 			/* called from io_init */
 			is_principal = TRUE;
 	}
-	if (dsocketptr->mupintr)
+	if (ioptr->mupintr)
 	{	/* check if connect was interrupted */
 		sockintr = &dsocketptr->sock_save_state;
 		assertpro(sockwhich_invalid != sockintr->who_saved);	/* Interrupt should never have an invalid save state */
 		if (dollar_zininterrupt)
 		{
-			dsocketptr->mupintr = FALSE;
+			ioptr->mupintr = FALSE;
 			sockintr->who_saved = sockwhich_invalid;
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZINTRECURSEIO);
 		}
@@ -168,6 +168,10 @@ short	iosocket_open(io_log_name *dev, mval *pp, int file_des, mval *mspace, int4
 		mv_zintdev = io_find_mvstent(dsocketptr->iod, FALSE);
 		if (mv_zintdev && mv_zintdev->mv_st_cont.mvs_zintdev.buffer_valid)
 		{	/* mupintr will be reset and mvstent popped in iosocket_connect */
+#			ifdef DEBUG
+			if ((WBTEST_ENABLED(WBTEST_GCOL)) && (3 == gtm_white_box_test_case_count))
+				INVOKE_STP_GCOL(0);
+#			endif
 			connect_specified = TRUE;
 			listen_specified = FALSE;
 			ibfsize_specified = sockintr->ibfsize_specified;

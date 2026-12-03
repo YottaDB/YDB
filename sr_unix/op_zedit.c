@@ -33,9 +33,6 @@
 #include "restrict.h"
 #include "wbox_test_init.h"
 
-
-#define	ZEDITSTR	"ZEDIT"
-
 GBLREF	io_pair		io_std_device;
 GBLREF	mval 		dollar_zsource;
 GBLREF	mstr		editor;
@@ -177,6 +174,7 @@ void op_zedit(mval *v, mval *p)
 			es[ path_len ] = 0;
 		}
 	}
+	TPTIMEOUT_CHECK_EXPIRY;
 	TPNOTACID_CHECK(ZEDITSTR);
 	flush_pio();
 	if (tt == io_std_device.in->type)

@@ -448,6 +448,13 @@ boolean_t validate_replpool_shm_entry(shm_parms *parm_buff, replpool_id_ptr_t re
 	if (-1 == (sm_long_t)(start_addr = (sm_uc_ptr_t) do_shmat(shmid, 0, SHM_RND)))
 		return FALSE;
 	memcpy(replpool_id, (void *)start_addr, SIZEOF(replpool_identifier));
+	/* 
+	 * Shared memory contents are untrusted (any local user can create a matching IPC_PRIVATE segment).
+	 * NUL-terminate string fields before they reach strlen/open/SNPRINTF below or in
+	 * mu_rndwn_repl_instance. Mirrors the fname[MAX_FN_LEN]='\0' in validate_db_shm_entry.
+	 */
+	replpool_id->instfilename[MAX_FN_LEN] = '\0';
+	replpool_id->now_running[MAX_REL_NAME - 1] = '\0';
 	instfilename = replpool_id->instfilename;
 	/* Even though we could be looking at a replication pool structure that has been created by an older version
 	 * or newer version of GT.M, the format of the "replpool_identifier" structure is expected to be the same

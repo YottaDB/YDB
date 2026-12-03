@@ -18,6 +18,7 @@
 #include <stdarg.h>
 
 #include "gtm_multi_thread.h"
+#include "gtm_signal.h"
 #include "startup.h"
 #include "rtnhdr.h"
 #include "stack_frame.h"
@@ -57,7 +58,7 @@ GBLREF pattern		*pattern_list;
 GBLREF pattern		*curr_pattern;
 GBLREF pattern		mumps_pattern;
 GBLREF uint4		*pattern_typemask;
-GBLREF void		(*ctrlc_handler_ptr)();
+GBLREF gtm_siginfo_handler_t	ctrlc_handler_ptr;
 GBLREF void		(*mupip_exit_fp)(int4 errnum);		/* Func ptr for mupip_exit() but in GTM, points to assert rtn */
 GBLREF void		(*show_source_line_fptr)(boolean_t warn); /* Func ptr for show_source_line() for same reason as below */
 GBLREF void		(*stx_error_fptr)(int in_error, ...);	/* Function pointer for stx_error() so gtm_utf8.c can avoid pulling

@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2024 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -30,7 +30,6 @@ void lke_rehash(void);
 void lke_show(void);
 void lke_show_memory(mlk_pvtctl_ptr_t pctl, mlk_shrblk_ptr_t bhead, char *prefix, intrpt_state_t *prev_intrpt_state);
 void lke_show_hashtable(mlk_pvtctl_ptr_t pctl, intrpt_state_t *prev_intrpt_state);
-
-CONDITION_HANDLER(lke_ctrlc_handler);
+void lke_ctrlc_handler(int sig, siginfo_t *info, void *context);
 
 #endif /* __LKE_H__ */

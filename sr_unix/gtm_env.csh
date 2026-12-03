@@ -1,6 +1,6 @@
 #################################################################
 #								#
-# Copyright (c) 2001-2019 Fidelity National Information		#
+# Copyright (c) 2001-2026 Fidelity National Information		#
 # Services, Inc. and/or its subsidiaries. All rights reserved.	#
 #								#
 #	This source code contains the intellectual property	#
@@ -218,22 +218,7 @@ alias	gtm	'mumps -direct'
 alias	lke	'$gtm_exe/lke'
 alias	mumps	'$gtm_exe/mumps'
 alias	mupip	'$gtm_exe/mupip'
-
-
-# Note: on VMS, this is defined as the symbol VER*SION, allowing abbreviation by
-# omitting trailing characters as long as the first three ("VER") are specified.
-
 alias	version	'set setactive_parms=(\!*); source $gtm_tools/setactive.csh'
-
-if ( $?prompt == "1" ) then
-	# On Unix, we have to define all of the shorter forms as individual symbols, although
-	# it's unlikely any forms other than "ver" or "version" are ever used.  Note we only
-	# do this for login (interactive) processes; shell scripts should not need to abbreviate.
-	alias	ver	version
-	alias	vers	version
-	alias	versi	version
-	alias	versio	version
-endif
 
 # Platform-specific overrides, if any:
 

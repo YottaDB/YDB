@@ -110,7 +110,7 @@ GBLREF	char		*before_image_lit[];
 GBLREF	char		*jnl_state_lit[];
 GBLREF	char		*repl_state_lit[];
 GBLREF	jnl_gbls_t	jgbl;
-GBLREF	void            (*call_on_signal)();
+GBLREF	void            (*call_on_signal)(int);
 GBLREF	gd_addr		*gd_header;
 #ifdef DEBUG
 GBLREF  int		process_exiting;		/* Process is on it's way out */
@@ -186,7 +186,7 @@ enum
 	jnl_end_of_list
 };
 
-void mupip_backup_call_on_signal(void)
+void mupip_backup_call_on_signal(int sig)
 {	/* Called if mupip backup is terminated by a signal. Performs cleanup of temporary files and shutdown backup. */
 	assert(NULL == call_on_signal);	/* Should have been reset by signal handling caller before invoking this function.
 					 * This will ensure we do not recurse via call_on_signal if there is another error.
@@ -229,7 +229,7 @@ void mupip_backup(void)
 	backup_reg_list		*rptr, *rrptr, *nocritrptr;
 	boolean_t		inc_since_inc , inc_since_rec, result, newjnlfiles, tn_specified,
 				replication_on, newjnlfiles_specified, keep_prev_link, bkdbjnl_disable_specified,
-				bkdbjnl_off_specified, stopretries;
+				bkdbjnl_off_specified, stopretries, any_file_backed_up, any_file_backup_fail;
 	unsigned char		since_buff[50];
 	jnl_create_info		jnl_info;
 	file_control		*fc;
@@ -285,6 +285,7 @@ void mupip_backup(void)
 	halt_ptr = grlist = NULL;
 	in_backup = TRUE;
 	inc_since_inc = inc_since_rec = file_backed_up = error_mupip = FALSE;
+	any_file_backed_up = any_file_backup_fail= FALSE;
 	debug_mupip = (CLI_PRESENT == cli_present("DBG"));
 	call_on_signal = mupip_backup_call_on_signal;
 	mu_outofband_setup();
@@ -463,8 +464,7 @@ void mupip_backup(void)
 							LEN_AND_STR((char *)file->addr));
 					error_mupip = TRUE;
 				} else if (FILE_STAT_ERROR == fstat_res)
-				{	/* stat doesn't usually return with an error. Assert so we can analyze */
-					assert(FALSE);
+				{
 					gtm_putmsg_csa(CSA_ARG(REG2CSA(rptr->reg)) VARLSTCNT(8) ERR_SYSCALL, 5,
 							LEN_AND_LIT("stat"), CALLFROM, ustatus);
 					error_mupip = TRUE;
@@ -1511,9 +1511,27 @@ repl_inst_bkup_done2:
 							REG_LEN_STR(gv_cur_region), DB_LEN_STR(gv_cur_region),
 							attemptcnt, maxtries);
 				}
-				result = (incremental ? mubinccpy(rptr) : mubfilcpy(rptr, showprogress, attemptcnt, &stopretries));
-				if (result)
-					break; /* break to dqloop */
+				if (incremental)
+				{
+					file_backed_up = FALSE;
+					result = mubinccpy(rptr);
+					if (result)
+					{
+						if (file_backed_up)
+							any_file_backed_up = TRUE;
+						else
+							any_file_backup_fail = TRUE;
+						break; /* break to dqloop */
+					}
+				} else
+				{
+					result = mubfilcpy(rptr, showprogress, attemptcnt, &stopretries);
+					if (result)
+					{
+						any_file_backed_up = TRUE;
+						break; /* break to dqloop */
+					}
+				}
 				/* In mubfilcpy() we change cs_addrs->nl->nbb to BACKUP_NOT_IN_PROGRESS
 				 * for concurrent online rollback and for certain error conditions. In such a case,
 				 * do not retry for online backup.  */
@@ -1521,7 +1539,7 @@ repl_inst_bkup_done2:
 					stopretries = TRUE;
 				if ((attemptcnt == maxtries) || (TRUE == stopretries))
 				{
-					if (file_backed_up)
+					if (any_file_backed_up)
 						util_out_print("Files backed up before above error are OK.", TRUE);
 					error_mupip = TRUE; /* retry attempts exhausted without success. */
 					break;
@@ -1546,7 +1564,12 @@ repl_inst_bkup_done2:
 		gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(1) ERR_BACKUPCTRL);
 		ret = ERR_MUNOFINISH;
 	} else if (TRUE == error_mupip)
+	{
 		ret = ERR_MUNOFINISH;
+	} else if (incremental && any_file_backup_fail)
+	{
+		ret = ERR_MUNOFINISH;
+	}
 	else
 		gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(1) ERR_BACKUPSUCCESS);
 	gv_cur_region = NULL;

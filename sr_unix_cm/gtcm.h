@@ -1,6 +1,7 @@
 /****************************************************************
  *								*
- *	Copyright 2001, 2013 Fidelity Information Services, Inc *
+ * Copyright (c) 2001-2026 Fidelity National Information	*
+ * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
@@ -45,10 +46,10 @@ void		gtcm_end_net  P((omi_conn_ll *));
 void		gtcm_loop     P((omi_conn_ll *));
 int		gtcm_cn_acpt  P((omi_conn_ll *, int));
 void		gtcm_cn_disc  P((omi_conn *, omi_conn_ll *));
-int		gtcm_term     P((int));
+void		gtcm_term     P((int));
 void		gtcm_exit_ch  P((int));
 void		gtcm_exit     P((void));
-int		gtcm_dmpstat  P((int));
+void		gtcm_dmpstat  P((int));
 void		gtcm_rep_err  P((char *, int));
 int		omi_srvc_xact P((omi_conn *));
 int		rc_srvc_xact  P((omi_conn *, char *));
@@ -63,7 +64,7 @@ void		init_rc_hist  P((int));
 void		save_rc_req   P((char *, int));
 void		save_rc_rsp   P((char *, int));
 void		dump_omi_rq   P((void));
-void		dump_rc_hist  P((void));
+void		dump_rc_hist  P((int));
 
 #undef P
 

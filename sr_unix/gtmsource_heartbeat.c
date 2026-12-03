@@ -62,8 +62,10 @@ error_def(ERR_TEXT);
 
 static	int				heartbeat_period, heartbeat_max_wait;
 
-void gtmsource_heartbeat_timer(TID tid, int4 interval_len, int *interval_ptr)
+void gtmsource_heartbeat_timer(TID tid, int4 interval_len, void *interval_ptr_vp)
 {
+	int	*interval_ptr = interval_ptr_vp;
+
 	assert(0 != gtmsource_now);
 	UNIX_ONLY(assert(*interval_ptr == heartbeat_period);)	/* interval_len and interval_ptr are dummies on VMS */
 	gtmsource_now += heartbeat_period;			/* cannot use *interval_ptr on VMS */

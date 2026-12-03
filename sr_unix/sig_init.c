@@ -1,6 +1,7 @@
 /****************************************************************
  *								*
- *	Copyright 2001, 2013 Fidelity Information Services, Inc	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
+ * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
@@ -16,7 +17,7 @@
 
 #include "gtm_string.h"
 
-#include <signal.h>
+#include "gtm_signal.h"
 #include "continue_handler.h"
 #include "sig_init.h"
 #include "gtmci_signals.h"
@@ -25,9 +26,10 @@
 GBLREF	boolean_t		gtm_jvm_process;
 #endif
 
-void	null_handler(int sig);
+void	null_handler(int sig, siginfo_t *info, void *context);
 
-void sig_init(void (*signal_handler)(), void (*ctrlc_handler)(), void (*suspsig_handler)(), void (*continue_handler)())
+void sig_init(gtm_siginfo_handler_t signal_handler, gtm_siginfo_handler_t ctrlc_handler,
+		gtm_siginfo_handler_t suspsig_handler, gtm_siginfo_handler_t continue_handler)
 {
 	struct sigaction 	ignore, null_action, def_action, susp_action,
 				gen_action, ctrlc_action, cont_action;
@@ -41,7 +43,7 @@ void sig_init(void (*signal_handler)(), void (*ctrlc_handler)(), void (*suspsig_
 	/* Copying only up to susp_action here to later specify SA_SIGINFO flag and continue copying with it. */
 	null_action = def_action = susp_action = ignore;
 	ignore.sa_handler = SIG_IGN;
-	null_action.sa_handler = null_handler;
+	null_action.sa_sigaction = null_handler;
 	def_action.sa_handler = SIG_DFL;
 
 	/* Give us extra info on the following signals and a full core if necessary. */
@@ -143,7 +145,7 @@ void sig_init(void (*signal_handler)(), void (*ctrlc_handler)(), void (*suspsig_
 }
 
 /* Provide null signal handler */
-void	null_handler(int sig)
+void	null_handler(int sig, siginfo_t *info, void *context)
 {
 	/* */
 }

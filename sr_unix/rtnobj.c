@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2014-2024 Fidelity National Information	*
+ * Copyright (c) 2014-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -18,6 +18,7 @@
 #include "gtm_ipc.h"
 #include "gtm_string.h"
 #include "gtm_stdio.h"
+#include "gtm_unistd.h"
 
 #include "rtnobj.h"
 #include "gtmio.h"
@@ -36,6 +37,7 @@
 #include "cacheflush.h"
 #include "send_msg.h"
 #include "wbox_test_init.h"
+#include "eintr_wrappers.h"	/* for STAT_FILE */
 
 /* Uncomment below line if you want RTNOBJ_DBG lines to be enabled */
 /* #define RTNOBJ_DEBUG */
@@ -66,9 +68,12 @@
 {																\
 	int		pvt_max_index, i, pvt_shmid, shr_shmid;									\
 	int		save_errno;												\
+	int		rtnobj_stat_res;											\
 	size_t		shm_size;												\
 	sm_uc_ptr_t	shm_base;												\
 	char		errstr[256];												\
+	struct stat	rtnobj_dir_stat_buf;											\
+	struct shmid_ds	rtnobj_shmstat;												\
 																\
 	MAX_INDEX = SHM_HDR->rtnobj_max_shm_index;										\
 	SHM_READ_MEMORY_BARRIER;	/* Read "rtnobj_max_shm_index" BEFORE read memory barrier and everything else		\
@@ -87,6 +92,14 @@
 	{															\
 		MIN_INDEX = SHM_HDR->rtnobj_min_shm_index;									\
 		DBG_ASSERT_INDEX_VALID(MIN_INDEX, MAX_INDEX); /* assert validity of min_index/max_index */			\
+		/* The rtnobj shmids read below live inside the relinkctl shared memory header, which can reside in a		\
+		 * world-writable directory ($gtm_linktmpdir) and hence cannot be trusted. Before attaching (and mapping	\
+		 * PROT_EXEC) any rtnobj segment, verify its creator uid is the object-directory owner, the current		\
+		 * effective user, or root. Stat the object directory once; if that fails, trust only self/root.		\
+		 */														\
+		STAT_FILE(LINKCTL->zro_entry_name.addr, &rtnobj_dir_stat_buf, rtnobj_stat_res);					\
+		if (-1 == rtnobj_stat_res)											\
+			rtnobj_dir_stat_buf.st_uid = GETEUID();									\
 		for (i = pvt_max_index; i < MAX_INDEX; i++)									\
 		{														\
 			pvt_shmid = LINKCTL->rtnobj_shmid[i];									\
@@ -95,6 +108,53 @@
 			{													\
 				assert(INVALID_SHMID == pvt_shmid); /* currently rtnobj shmids are never deleted */		\
 				shm_size = ((size_t)1 << (i + MIN_RTNOBJ_SHM_INDEX));						\
+				/* 							\
+				 * shr_shmid comes from the untrusted relinkctl mmap header (rtnobj_shmhdr[i].rtnobj_shmid).	\
+				 * Before mapping it PROT_EXEC, cross-check the kernel-reported size against the expected	\
+				 * layout and verify the shm creator uid matches object-dir owner/current user/root. Compare	\
+				 * against the unadjusted size so differing hugepage settings between creator and attacher	\
+				 * do not cause spurious mismatches.								\
+				 */												\
+				if (-1 == shmctl(shr_shmid, IPC_STAT, &rtnobj_shmstat))						\
+				{												\
+					save_errno = errno;									\
+					if (HAS_RELINKCTL_LOCK)									\
+						rel_latch(&SHM_HDR->relinkctl_latch);						\
+					rel_latch(&RELINKREC->rtnobj_latch);							\
+					SNPRINTF(errstr, SIZEOF(errstr),							\
+						"rtnobj2 shmctl(IPC_STAT) failed for shmid=%d shmsize=0x%llx",			\
+						shr_shmid, shm_size);								\
+					if (!SHM_REMOVED(save_errno))								\
+						ISSUE_RELINKCTLERR_SYSCALL(&LINKCTL->zro_entry_name, errstr, save_errno);	\
+					else											\
+						ISSUE_REQRLNKCTLRNDWN_SYSCALL(LINKCTL, errstr, save_errno);			\
+				}												\
+				if ((size_t)rtnobj_shmstat.shm_segsz < shm_size)						\
+				{												\
+					if (HAS_RELINKCTL_LOCK)									\
+						rel_latch(&SHM_HDR->relinkctl_latch);						\
+					rel_latch(&RELINKREC->rtnobj_latch);							\
+					SNPRINTF(errstr, SIZEOF(errstr),							\
+						"rtnobj shmid=%d size 0x%llx smaller than expected 0x%llx",			\
+						shr_shmid, (gtm_uint64_t)rtnobj_shmstat.shm_segsz, (gtm_uint64_t)shm_size);	\
+					ISSUE_REQRLNKCTLRNDWN_SYSCALL(LINKCTL, errstr, EINVAL);					\
+				}												\
+				DEBUG_ONLY(											\
+					if (WBTEST_ENABLED(WBTEST_RTNOBJ_OWNER_MISMATCH))					\
+						rtnobj_shmstat.shm_perm.cuid = rtnobj_dir_stat_buf.st_uid + 1;			\
+				)												\
+				if ((rtnobj_dir_stat_buf.st_uid != rtnobj_shmstat.shm_perm.cuid)				\
+					&& (GETEUID() != rtnobj_shmstat.shm_perm.cuid)						\
+					&& (0 != rtnobj_shmstat.shm_perm.cuid))							\
+				{												\
+					if (HAS_RELINKCTL_LOCK)									\
+						rel_latch(&SHM_HDR->relinkctl_latch);						\
+					rel_latch(&RELINKREC->rtnobj_latch);							\
+					SNPRINTF(errstr, SIZEOF(errstr),							\
+						"rtnobj shmid=%d creator uid %d not trusted (object directory owner uid %d)",	\
+						shr_shmid, (int)rtnobj_shmstat.shm_perm.cuid, (int)rtnobj_dir_stat_buf.st_uid);	\
+					ISSUE_REQRLNKCTLRNDWN_SYSCALL(LINKCTL, errstr, EACCES);					\
+				}												\
 				shm_base = (sm_uc_ptr_t)do_shmat_exec_perm(shr_shmid, shm_size, &save_errno);			\
 				if (-1 == (sm_long_t)shm_base)									\
 				{												\

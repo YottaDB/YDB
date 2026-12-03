@@ -24,7 +24,6 @@
 #include "gtm_filter_command.h"
 #include "restrict.h"
 
-#define	ZSYSTEMSTR	"ZSYSTEM"
 /* If command buffer was allocated (which will be only when a non NULL command came
  * in), free it before returning
  */
@@ -55,8 +54,10 @@ void op_zsystem(mval *v)
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
+	out_com_buf[0] = '\0';
 	if (RESTRICTED(zsystem_op))
-		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(3) ERR_RESTRICTEDOP, 1, ZSYSTEMSTR);
+		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(3) ERR_RESTRICTEDOP, 1, "ZSYSTEM");
+	TPTIMEOUT_CHECK_EXPIRY;
 	TPNOTACID_CHECK(ZSYSTEMSTR);
 	MV_FORCE_STR(v);
 	flush_pio();
@@ -78,14 +79,14 @@ void op_zsystem(mval *v)
 	{
 		filtered_command.address = &out_com_buf[0];
 		filtered_command.length = SIZEOF(out_com_buf);
-		gtm_filter_command(cmd_buf, &filtered_command, ZSYSTEMSTR);
+		gtm_filter_command(cmd_buf, &filtered_command, "ZSYSTEM");
 		if (filtered_command.length)
 		{
 			if (!strlen(filtered_command.address)) /*empty command returned*/
 			{
-				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_COMMFILTERERR, 4, LEN_AND_LIT(ZSYSTEMSTR),
+				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_COMMFILTERERR, 4, LEN_AND_LIT("ZSYSTEM"),
 								LEN_AND_LIT("Empty return command"));
-				gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_COMMFILTERERR, 4, LEN_AND_LIT(ZSYSTEMSTR),
+				gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_COMMFILTERERR, 4, LEN_AND_LIT("ZSYSTEM"),
 								LEN_AND_LIT("Empty return command"));
 				CHECK_N_FREE;
 				return;

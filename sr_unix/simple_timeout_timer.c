@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2016 Fidelity National Information		*
+ * Copyright (c) 2016-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -17,8 +17,10 @@
 /* This is a timer routine used by the TIMEOUT_INIT() macro.
  * When fired it simply sets the referenced timedout value to TRUE.
  */
-void simple_timeout_timer(TID tid, int4 hd_len, boolean_t **timedout)
+void simple_timeout_timer(TID tid, int4 hd_len, void *timedout_vp)
 {
+	boolean_t	**timedout = timedout_vp;
+
 	**timedout = TRUE;
 }
 

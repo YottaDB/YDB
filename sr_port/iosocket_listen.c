@@ -89,7 +89,6 @@ boolean_t iosocket_listen_sock(socket_struct *socketptr, unsigned short len)
 	socketptr->state = socket_listening;
 	len = SIZEOF(LISTENING) - 1;
 	memcpy(&dsocketptr->iod->dollar.key[0], LISTENING, len);
-	/* UUID: `fe02bb5c-0be4-43d5-9c80-d2e34e9abe8f`	*/
 	APPEND_DKEY('|', dsocketptr->iod->dollar.key, len, socketptr->handle, socketptr->handle_len);
 	if (socket_local == socketptr->protocol)
 		SNPRINTF(&dsocketptr->iod->dollar.key[len], DD_BUFLEN - len, "|%s",

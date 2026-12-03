@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2023 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -63,7 +63,7 @@ error_def(ERR_FAKENOSPCLEARED);
  * to send a message to the syslog, it starts a handle_deferred_syslog timer (below) to attempt to send the
  * syslog message at a future time.
  */
-void fake_enospc(void)
+void fake_enospc(TID tid, int4 hd_len, void *context)
 {
 #	if defined (DEBUG) && !defined (STATIC_ANALYSIS)
 	boolean_t	ok_to_interrupt;
@@ -179,7 +179,7 @@ void fake_enospc(void)
 }
 
 /* This is a timer routine used by fake_enospc, above. */
-void handle_deferred_syslog(void)
+void handle_deferred_syslog(TID tid, int4 len, void *context)
 {
 #	if defined (DEBUG) && !defined (STATIC_ANALYSIS)
 	boolean_t	ok_to_interrupt;

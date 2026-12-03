@@ -118,14 +118,17 @@ static	int			gtmsecshr_socket_dir_len;
 void clean_client_sockets(char *path);
 void gtmsecshr_exit (int exit_code, boolean_t dump);
 void gtmsecshr_init(char_ptr_t argv[], char **rundir, int *rundir_len);
-void gtmsecshr_timer_handler(void);
+void gtmsecshr_timer_handler(TID tid, int4 len, void *data);
 void gtmsecshr_signal_handler(int sig, siginfo_t *info, void *context);
+boolean_t validate_ipc_fields(sgmnt_data_ptr_t csd, gtmsecshr_mesg *buf);
+void wb_secshr_force_field_check_fail(sgmnt_data_ptr_t csd, gtmsecshr_mesg *buf, int case_count);
 ZOS_ONLY(boolean_t gtm_tag_error(char *filename, int realtag, int desiredtag);)
 
 error_def(ERR_ASSERT);
 error_def(ERR_BADTAG);
 error_def(ERR_DBFILOPERR);
 error_def(ERR_DBNOTGDS);
+error_def(ERR_DBFLCORRP);
 error_def(ERR_GTMASSERT);
 error_def(ERR_GTMASSERT2);
 error_def(ERR_GTMCHECK);
@@ -182,7 +185,7 @@ void clean_client_sockets(char *path)
 	int	len, sock_prefix_len;
 
 	len = STRLEN(path);
-	/* UUID: 0c8c21fa-7a97-415b-a5fd-23ad73017fa9
+	/* 
 	 * Refuse to unlink anything that doesn't match the expected pattern.
 	 */
 	sock_prefix_len =  gtmsecshr_socket_dir_len + STR_LIT_LEN(GTMSECSHR_SOCK_PREFIX);
@@ -315,10 +318,10 @@ void gtmsecshr_init(char_ptr_t argv[], char **rundir, int *rundir_len)
 	int		semop_res, rndirln, modlen;
 	char		*name_ptr, *rndir, *cp, realpathbef[GTM_PATH_MAX], *realpathaft, gtmdist[GTM_PATH_MAX];
 	char		*path, *chrrv;
+	mode_t		old_mask;
 	pid_t		pid;
 	struct sembuf	sop[4];
 	gtmsecshr_mesg	mesg;
-	struct stat	stat_buf;
 	char		*gtm_tmp_ptr;
 	int		status;
 	int		lib_gid;
@@ -505,33 +508,34 @@ void gtmsecshr_init(char_ptr_t argv[], char **rundir, int *rundir_len)
 			send_msg_csa(CSA_ARG(NULL) VARLSTCNT(4) ERR_GTMSECSHRTMPPATH, 2, RTS_ERROR_TEXT("/tmp"));
 		gtmsecshr_exit(SEMAPHORETAKEN, FALSE);
 	}
-	if (0 != gtmsecshr_sock_init(SERVER))
-		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(5) MAKE_MSG_SEVERE(ERR_GTMSECSHRSOCKET), 3, RTS_ERROR_LITERAL("Server"),
-			process_id);
-	if (-1 == Stat(gtmsecshr_sock_name.sun_path, &stat_buf))
-		send_msg_csa(CSA_ARG(NULL) VARLSTCNT(10) MAKE_MSG_WARNING(ERR_GTMSECSHRSTART), 3,
-			RTS_ERROR_LITERAL("Server"), process_id, ERR_TEXT, 2,
-			RTS_ERROR_LITERAL("Unable to get status of socket file"), errno);
 	/* Get the distribution group */
 	lib_gid = gtm_get_group_id(&dist_stat_buff);
 	/* If it is world accessible then make mode 666 */
 	if ((-1 != lib_gid) && (dist_stat_buff.st_mode & 04))
 		lib_gid = -1;
-	if (-1 == lib_gid)
-		stat_buf.st_mode = 0666;
-	else
+	/* The socket directory comes from $gtm_tmp which the (unprivileged) invoker controls, so we must not do
+	 * any path-based, symlink-following operation on the socket path after bind() creates it (a TOCTOU swap
+	 * of the socket inode for a symlink would let root chmod/chown an arbitrary file).  Set the umask so
+	 * bind() creates the socket file with the final mode atomically, and use lchown() for the group change.
+	 * 
+	 */
+	old_mask = umask((-1 == lib_gid) ? 0111 : 0117);	/* socket file gets created 0666 or 0660 respectively */
+	assert(0 == old_mask);
+	if (0 != gtmsecshr_sock_init(SERVER))
+	{	/* Restore umask, just to be safe. */
+		umask(0);
+		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(5) MAKE_MSG_SEVERE(ERR_GTMSECSHRSOCKET), 3, RTS_ERROR_LITERAL("Server"),
+					process_id);
+	}
+	umask(0);
+	if (-1 != lib_gid)
 	{
-		/* Change group if different from current user group */
-		if (lib_gid != GETGID() && (-1 == CHOWN(gtmsecshr_sock_name.sun_path, -1, lib_gid)))
+		/* Change group if different from current user group; lchown() never follows symlinks. */
+		if (lib_gid != GETGID() && (-1 == LCHOWN(gtmsecshr_sock_name.sun_path, -1, lib_gid)))
 			send_msg_csa(CSA_ARG(NULL) VARLSTCNT(10) MAKE_MSG_WARNING(ERR_GTMSECSHRSTART), 3,
 				 RTS_ERROR_LITERAL("Server"), process_id, ERR_TEXT, 2,
 				 RTS_ERROR_LITERAL("Unable to change socket file group"), errno);
-		stat_buf.st_mode = 0660;
 	}
-	if (-1 == CHMOD(gtmsecshr_sock_name.sun_path, stat_buf.st_mode))
-		send_msg_csa(CSA_ARG(NULL) VARLSTCNT(10) MAKE_MSG_WARNING(ERR_GTMSECSHRSTART), 3,
-			RTS_ERROR_LITERAL("Server"), process_id, ERR_TEXT, 2,
-			RTS_ERROR_LITERAL("Unable to change socket file permisions"), errno);
 	name_ptr = strrchr(gtmsecshr_sock_name.sun_path, '/');
 	while (*name_ptr == '/')	/* back off in case of double-slash */
 		name_ptr--;
@@ -592,7 +596,7 @@ void gtmsecshr_exit(int exit_code, boolean_t dump)
 #	endif
 }
 
-void gtmsecshr_timer_handler(void)
+void gtmsecshr_timer_handler(TID tid, int4 len, void *data)
 {
 	gtmsecshr_timer_popped = TRUE;
 }
@@ -671,6 +675,22 @@ void service_request(gtmsecshr_mesg *buf, int msglen, char *rundir, int rundir_l
 			/* if (0 != validate_receiver(buf, rundir, rundir_len, save_code))
 				return;		/ * buf->code already set  - to be re-enabled when routine is completed */
 			buf->code = 0;
+			if (0 >= buf->mesg.id)
+			{	/* In the event that the requestor has sent a mesg.id <= 0, a kill() can interpret these
+				 * special PID values that can target multiple processes rather than a single process for
+				 * the CONTINUE_PROCESS request.
+				 *
+				 * Given this case is designed/intended to resume a single process, this case must be rejected
+				 * to prevent unintended process-group or system-wide signal delivery that falls outside the
+				 * intended operation of this request.
+				 */
+				buf->code = EINVAL;
+				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(12) ERR_GTMSECSHRSRVFID, 6,
+					     RTS_ERROR_LITERAL("Server"), process_id, buf->pid, save_code, buf->mesg.id,
+					     ERR_TEXT, 2,
+					     RTS_ERROR_LITERAL("Unable to resume requested process: process identifier must be greater than 0"));
+				break;
+			}
 			if ((-1 == kill((pid_t)buf->mesg.id, SIGCONT)) && (ESRCH != errno))
 			{
 				save_errno = errno;
@@ -967,9 +987,35 @@ void service_request(gtmsecshr_mesg *buf, int msglen, char *rundir, int rundir_l
 			 *    c. If previous semid is INVALID_SEMID, check the new semid and query its value. Should be <= 1 or
 			 *       raise error.
 			 *    d. Ditto for shmid and its attach value should also be <= 1.
-			 *
-			 * Note - Items 1c - 1e and items 2b - 2d not yet implemented (phase 3).
 			 */
+#			ifdef DEBUG
+			if (WBTEST_ENABLED(WBTEST_SECSHR_FIELD_VALIDATION))
+			{	/* For the SECSHR_FIELD_VALIDATION wbtest, we must force a call to validate_ipc_fields
+				 * where different IPC fields are modified to trigger and validate the checks within the function.
+				 *
+				 * The wbtest logic in validate_ipc_fields relies on the value of gtm_white_box_test_case_count to
+				 * track and select which IPC field check to trigger. As such, assuming gtm_white_box_test_case_count
+				 * is correctly set, each IPC field verification conditional is triggered to fail once.
+				 */
+				if (6 > gtm_white_box_test_case_count)
+				{	/* wb test case counts 1-5 correspond to items 1c - 1e in above list, as such set new semid
+					 * to INVALID_SEMID and change certain fields to trigger those checks in validate_ipc_fields.
+					 */
+					buf->mesg.db_ipcs.semid = INVALID_SEMID;
+					buf->mesg.db_ipcs.shmid = INVALID_SHMID;
+					buf->mesg.db_ipcs.gt_shm_ctime = buf->mesg.db_ipcs.gt_sem_ctime = 0;
+				}
+				else if (6 <= gtm_white_box_test_case_count)
+				{	/* wb test case counts 6-14 correspond to items 2b - 2d in above list, as such set new semid
+					 * to a non-INVALID_SEMID value and change certain fields to trigger those checks in validate_ipc_fields.
+					 */
+					buf->mesg.db_ipcs.semid = -12345; /* Set to an arbitrary non-INVALID_SEMID value. */
+					buf->mesg.db_ipcs.gt_sem_ctime = 1;
+					buf->mesg.db_ipcs.gt_shm_ctime = 0;
+					buf->mesg.db_ipcs.shmid = INVALID_SHMID;
+				}
+			}
+#			endif
 			if (INVALID_SEMID == buf->mesg.db_ipcs.semid)
 			{	/* Intent is to close the given database */
 				intent = intent_close;
@@ -983,6 +1029,14 @@ void service_request(gtmsecshr_mesg *buf, int msglen, char *rundir, int rundir_l
 						RTS_ERROR_LITERAL("Invalid header value combination"));
 					CLOSEFILE_RESET(fd, save_errno);
 					break;
+				} else if (!validate_ipc_fields(csd, buf))
+				{	/* Handle failure from checks for items 1c - 1e in above list with call to validate_ipc_fields.
+					 *
+					 * Note: validate_curr_header_fields handles individual field verification case failures, so
+					 * no need to do a send_msg_csa as it's performed there before returning.
+					 */
+					CLOSEFILE_RESET(fd, save_errno);
+					break;
 				}
 			} else
 			{	/* Intent is to open the given database - Note if this is a standalone access of a read-only
@@ -992,14 +1046,22 @@ void service_request(gtmsecshr_mesg *buf, int msglen, char *rundir, int rundir_l
 				 */
 				intent = intent_open;
 				if ((0 == buf->mesg.db_ipcs.gt_sem_ctime)
-				    || ((INVALID_SEMID == buf->mesg.db_ipcs.shmid) && (0 != buf->mesg.db_ipcs.gt_shm_ctime))
-				    || ((INVALID_SEMID != buf->mesg.db_ipcs.shmid) && (0 == buf->mesg.db_ipcs.gt_shm_ctime)))
+				    || ((INVALID_SHMID == buf->mesg.db_ipcs.shmid) && (0 != buf->mesg.db_ipcs.gt_shm_ctime))
+				    || ((INVALID_SHMID != buf->mesg.db_ipcs.shmid) && (0 == buf->mesg.db_ipcs.gt_shm_ctime)))
 				{
 					buf->code = EINVAL;
 					send_msg_csa(CSA_ARG(NULL) VARLSTCNT(12) ERR_GTMSECSHRSRVFID, 6,
 						RTS_ERROR_LITERAL("Server"), process_id,
 						buf->pid, save_code, buf->mesg.id, ERR_TEXT, 2,
 						RTS_ERROR_LITERAL("Invalid header value combination"));
+					CLOSEFILE_RESET(fd, save_errno);
+					break;
+				} else if (!validate_ipc_fields(csd, buf))
+				{	/* Handle failure from checks for items 1c - 1e in above list with call to validate_ipc_fields.
+					 *
+					 * Note: validate_curr_header_fields handles individual field verification case failures, so
+					 * no need to do a send_msg_csa as it's performed there before returning.
+					 */
 					CLOSEFILE_RESET(fd, save_errno);
 					break;
 				}
@@ -1129,6 +1191,343 @@ int validate_receiver(gtmsecshr_mesg *buf, char *rundir, int rundir_len, int sav
 #	endif
 	return 0;
 }
+
+/* The function below aims to validate the current and requested database IPC header 
+ * state before allowing FLUSH_DB_IPCS_INFO to update the database file header. 
+ * This routine implements the phase 3 checks described in the FLUSH_DB_IPCS_INFO validation comments.
+ *
+ * The security concern is that the service request supplies IPC fields that are later copied
+ * into the database header. Before doing that, verify that the request presents a 
+ * sane state transition instead of blindly accepting caller-provided semid/shmid/ctime values
+ * or clearing existing IPC fields.
+ *
+ * For a close request, where the requested semid is INVALID_SEMID, validate the current header state
+ * in csd before it is cleared. If the header already says the database is closed, confirm
+ * the remaining IPC fields also reflect a closed state. If the header says the database is open, 
+ * then verify the current database control semaphore has an expected/acceptable value and that
+ * the current shared memory segment exists with the expected attachment count.
+ *
+ * For an open request, where the requested semid is not INVALID_SEMID, validate that the requested
+ * IPC state is consistent with the current header state, and if the database is already marked open, 
+ * then the requested IPC identifiers and ctimes have to match the existing header state. 
+ * In the event that the the database is marked closed, query the requested semaphore/shared memory state
+ * and verify their values, attachment counts, and ctimes before allowing them to be written to the
+ * database header.
+ */
+
+boolean_t validate_ipc_fields(sgmnt_data_ptr_t csd, gtmsecshr_mesg *buf)
+{
+	struct shmid_ds		temp_shmctl_buf;
+	union semun		semarg;
+	struct semid_ds		semctl_buf;
+	int			nattch, semval, shmval, save_code = buf->code;
+	time_t shm_ctime;
+
+#	ifdef DEBUG
+	if ((WBTEST_ENABLED(WBTEST_SECSHR_FIELD_VALIDATION)) && (0 < gtm_white_box_test_case_count))
+	{
+		wb_secshr_force_field_check_fail(csd, buf, gtm_white_box_test_case_count);
+	}
+#	endif
+	if (INVALID_SEMID == buf->mesg.db_ipcs.semid)
+	{	/* Validate fields 1c - 1e in the event that new semid is INVALID_SEMID. */
+		if (INVALID_SEMID == csd->semid)
+		{	/* Check for item 1c in the "Verify the fields to update make sense" list.
+			 *
+			 * If all other settings are correct for a closed database, then this request is basically trying to to close an
+			 * already closed DB as verified below by the rest of the relevant header fields. If not, report db corruption.
+			 */
+			if ((INVALID_SHMID != csd->shmid) || (0 != csd->gt_sem_ctime.ctime) || (0 != csd->gt_shm_ctime.ctime))
+			{
+				buf->code = ERR_DBFLCORRP;
+				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(4) ERR_DBFLCORRP, 2, RTS_ERROR_STRING(buf->mesg.path));
+				return FALSE;
+			}
+			else
+			{
+				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(12) ERR_GTMSECSHRSRVFID, 6,
+					RTS_ERROR_LITERAL("Server"), process_id,
+					buf->pid, buf->code, buf->mesg.id, ERR_TEXT, 2,
+					RTS_ERROR_LITERAL("Database already closed."));
+				return FALSE;
+			}
+		} else if (INVALID_SEMID != csd->semid)
+		{	/* Check for item 1d in the "Verify the fields to update make sense" list. */
+			semval = semctl(csd->semid, 0, GETVAL);
+			if (WBTEST_ENABLED(WBTEST_SECSHR_FIELD_VALIDATION) ? (3 == gtm_white_box_test_case_count) :
+					((-1 == semval) || (1 < semval)))
+			{
+				buf->code = (-1 == semval) ? errno : ERR_GTMSECSHRSEMGET;
+				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(3) ERR_GTMSECSHRSEMGET, 1, buf->code);
+				return FALSE;
+			}
+		}
+		/* Check for item 1e in the "Verify the fields to update make sense" list. */
+		if (INVALID_SHMID != csd->shmid)
+		{
+			shmval = shmctl(csd->shmid, IPC_STAT, &temp_shmctl_buf);
+			if (WBTEST_ENABLED(WBTEST_SECSHR_FIELD_VALIDATION) ? (4 == gtm_white_box_test_case_count) : (-1 == shmval))
+			{
+				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(13) ERR_GTMSECSHRSRVFID, 6,
+					RTS_ERROR_LITERAL("Server"), process_id, buf->pid, save_code, buf->mesg.id, ERR_TEXT, 2,
+					RTS_ERROR_LITERAL("Unable to get shared memory statistics"), buf->code);
+				return FALSE;
+			} else if (WBTEST_ENABLED(WBTEST_SECSHR_FIELD_VALIDATION) ? (5 == gtm_white_box_test_case_count) :
+					(1 != temp_shmctl_buf.shm_nattch))
+			{
+				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(4) ERR_GTMSECSHRSHMCONCPROC, 2,
+						buf->mesg.id, temp_shmctl_buf.shm_nattch);
+				buf->code = EBUSY;
+				return FALSE;
+			}
+		}
+	} else
+	{	/* If new semid is not INVALID_SEMID validate fields 2b - 2d. */
+		if (INVALID_SEMID != csd->semid)
+		{	/* Check for item 2b in the "Verify the fields to update make sense" list.
+			 *
+			 * Check that the semids and sem_ctimes match to verify the new semid/shmid is the same
+			 * semid/shmid as the previous, and that the two have matching "last status-change time"
+			 * with comparison checks on both sem_ctimes/shm_ctimes. In such case we issue an "already open" message
+			 * as suggested in item 2b. Otherwise report inconsistencies.
+			 *
+			 * Note: The below may need revision given that we currently accomodate shmid being INVALID in cases where only
+			 * the semaphore is set, allowing for some of the below checks to be skipped.
+			 */
+			if ((csd->semid == buf->mesg.db_ipcs.semid)
+					&& ((csd->shmid == buf->mesg.db_ipcs.shmid) || (INVALID_SHMID == buf->mesg.db_ipcs.shmid)))
+			{
+				if ((csd->gt_sem_ctime.ctime == buf->mesg.db_ipcs.gt_sem_ctime)
+						&& ((csd->gt_shm_ctime.ctime == buf->mesg.db_ipcs.gt_shm_ctime) || (INVALID_SHMID == buf->mesg.db_ipcs.shmid)))
+				{	/* Both shmid/semid and both status-change time match, send to requestor that db already open.
+					 *
+					 * NOTE: while not as a direct result of this request, the requestor's goal has already been achieved,
+					 * so just send a 'Database already open.' message, and treat the request as a success.
+					 */
+					send_msg_csa(CSA_ARG(NULL) VARLSTCNT(12) ERR_GTMSECSHRSRVFID, 6,
+						RTS_ERROR_LITERAL("Server"), process_id,
+						buf->pid, buf->code, buf->mesg.id, ERR_TEXT, 2,
+						RTS_ERROR_LITERAL("Database already open."));
+					return TRUE;
+				} else if ((csd->gt_sem_ctime.ctime != buf->mesg.db_ipcs.gt_sem_ctime)
+						|| ((csd->gt_shm_ctime.ctime != buf->mesg.db_ipcs.gt_shm_ctime) && (INVALID_SHMID != buf->mesg.db_ipcs.shmid)))
+				{	/* Requested shmid/semid matches with current fields, but there's an inconsistency between the
+					 * sem/shm ctimes. Given that semids/shmids can be reused, this does not confirm the request refers
+					 * to the same sem/shm instance, so reject the update as inconsistent.
+					 */
+					send_msg_csa(CSA_ARG(NULL) VARLSTCNT(12) ERR_GTMSECSHRSRVFID, 6,
+						RTS_ERROR_LITERAL("Server"), process_id,
+						buf->pid, buf->code, buf->mesg.id, ERR_TEXT, 2,
+						RTS_ERROR_LITERAL("Requested IPC state does not match existing database header IPC state."));
+					return FALSE;
+				}
+			} else if (csd->semid != buf->mesg.db_ipcs.semid)
+			{	/* If the previous semid is not INVALID_SEMID and does not match the requested semid, reject the update as inconsistent,
+				 * with the exception of the previous semid no longer existing.
+				 */
+				semval = semctl(csd->semid, 0, GETVAL);
+				if ((-1 == semval)
+						&& !((WBTEST_ENABLED(WBTEST_SECSHR_FIELD_VALIDATION)) && (8 == gtm_white_box_test_case_count)))
+					return TRUE;
+				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(12) ERR_GTMSECSHRSRVFID, 6,
+					RTS_ERROR_LITERAL("Server"), process_id,
+					buf->pid, buf->code, buf->mesg.id, ERR_TEXT, 2,
+					RTS_ERROR_LITERAL("Requested IPC state does not match existing database header IPC state."));
+				return FALSE;
+			}
+		} else
+		{	/* Check for items 2c and 2d in the "Verify the fields to update make sense" list now that we know the current semid is INVALID_SEMID. */
+			semarg.buf = &semctl_buf;
+			semval = semctl(buf->mesg.db_ipcs.semid, 0, IPC_STAT, semarg);
+			if (WBTEST_ENABLED(WBTEST_SECSHR_FIELD_VALIDATION) ? (9 == gtm_white_box_test_case_count) : 
+					(-1 == semval))
+			{
+				buf->code = (-1 == semval) ? errno : EINVAL;
+				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(3) ERR_GTMSECSHRSEMGET, 1, buf->code);
+				return FALSE;
+			}
+			semval = semctl(buf->mesg.db_ipcs.semid, 0, GETVAL);
+			if (WBTEST_ENABLED(WBTEST_SECSHR_FIELD_VALIDATION) ? (10 == gtm_white_box_test_case_count) : ((1 < semval) || (-1 == semval)))
+			{
+				buf->code = (-1 == semval) ? errno : EINVAL;
+				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(3) ERR_GTMSECSHRSEMGET, 1, buf->code);
+				return FALSE;
+			} else if (WBTEST_ENABLED(WBTEST_SECSHR_FIELD_VALIDATION) ? (11 == gtm_white_box_test_case_count) :
+				(semctl_buf.sem_ctime != buf->mesg.db_ipcs.gt_sem_ctime))
+			{	/* Failed to successfully validate the requested sem_ctime against kernel IPC state. This means
+				 * the requested semid may have been reused or the request contains stale/inconsistent semaphore information,
+				 * so reject the update.
+				 */
+				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(12) ERR_GTMSECSHRSRVFID, 6,
+					RTS_ERROR_LITERAL("Server"), process_id,
+					buf->pid, buf->code, buf->mesg.id, ERR_TEXT, 2,
+					RTS_ERROR_LITERAL("Requested IPC state inconsistent with kernel semaphore state."));
+				return FALSE;
+			} else
+			{	/* Successfully queried new semid value, and verified its value as within expected bounds as suggested by 2c.
+				 *
+				 * Now do similar checks for shmid as indicated in item 2d, if it exists. If it doesn't exist, allow function to return true
+				 * as this case is acceptable as cases where only the semaphore is set as indicated in the comment prior to this function call.
+				 */
+				if (INVALID_SHMID != buf->mesg.db_ipcs.shmid)
+				{	/* New shmid exists, perform necessary checks. */
+					shmval = (shmctl(buf->mesg.db_ipcs.shmid, IPC_STAT, &temp_shmctl_buf)) ? errno : buf->code;
+					if (WBTEST_ENABLED(WBTEST_SECSHR_FIELD_VALIDATION) ? (12 == gtm_white_box_test_case_count) :
+							(-1 == shmval))
+					{
+						send_msg_csa(CSA_ARG(NULL) VARLSTCNT(13) ERR_GTMSECSHRSRVFID, 6,
+							RTS_ERROR_LITERAL("Server"), process_id, buf->pid, save_code, buf->mesg.id, ERR_TEXT, 2,
+							RTS_ERROR_LITERAL("Unable to get shared memory statistics"), buf->code);
+						return FALSE;
+					}
+					nattch = (WBTEST_ENABLED(WBTEST_SECSHR_FIELD_VALIDATION) && (13 == gtm_white_box_test_case_count)) ?
+						2 : (WBTEST_ENABLED(WBTEST_SECSHR_FIELD_VALIDATION) && (14 == gtm_white_box_test_case_count)) ?
+						1 : temp_shmctl_buf.shm_nattch;
+					shm_ctime = (WBTEST_ENABLED(WBTEST_SECSHR_FIELD_VALIDATION) && (14 == gtm_white_box_test_case_count)) ?
+						(buf->mesg.db_ipcs.gt_shm_ctime + 1) : temp_shmctl_buf.shm_ctime;
+					if (1 < nattch)
+					{
+						send_msg_csa(CSA_ARG(NULL) VARLSTCNT(4) ERR_GTMSECSHRSHMCONCPROC, 2,
+							buf->mesg.id, nattch);
+						buf->code = EBUSY;
+						return FALSE;
+					} else if (shm_ctime != buf->mesg.db_ipcs.gt_shm_ctime)
+					{	/* Failed to succesfully validate the requested shm_ctime against kernel IPC state. This means
+						 * the requested shmid may have been reused or the request contains stale/inconsistent shm information,
+						 * so reject the update.
+						 */
+						send_msg_csa(CSA_ARG(NULL) VARLSTCNT(12) ERR_GTMSECSHRSRVFID, 6,
+							RTS_ERROR_LITERAL("Server"), process_id,
+							buf->pid, buf->code, buf->mesg.id, ERR_TEXT, 2,
+							RTS_ERROR_LITERAL("Requested IPC state inconsistent with kernel shared memory state."));
+						return FALSE;
+					}
+
+				}
+			}
+		}
+	}
+	return TRUE;
+}
+
+#ifdef DEBUG
+void wb_secshr_force_field_check_fail(sgmnt_data_ptr_t csd, gtmsecshr_mesg *buf, int case_count)
+{	/* Do a switch-case, conditioned on the gtm_white_box_test_case_count to trigger 
+	 * each of the IPC field checks to fail once.
+	 */
+	switch (case_count)
+	{
+		case 1:
+		{	/* This case corresponds with check related to item 1c.
+			 *
+			 * Set current db header fields to be inconsistent with a closed database to trigger the
+			 * "Header indicates database file is corrupt" error check.
+			 */
+			csd->semid = INVALID_SEMID;
+			csd->shmid = 12345;	/* Just set to an arbitrary non-INVALID_SHMID value. */
+			csd->gt_sem_ctime.ctime = csd->gt_shm_ctime.ctime = 1;
+			break;
+		}
+		case 2:
+		{	/* This case corresponds with check related to item 1c.
+			 * 
+			 * Set current db header fields to be consistent with a closed database to trigger the db "already closed" check.
+			 */
+			csd->semid = INVALID_SEMID;
+			csd->shmid = INVALID_SHMID;
+			csd->gt_sem_ctime.ctime = csd->gt_shm_ctime.ctime = 0;
+			break;
+		}
+		case 3:
+		{	/* This case coresponds with check related to item 1d. */
+			csd->semid = -12345;	/* Just set to an arbitrary non-INVALID_SEMID value that will return -1 from semctl. */
+			break;
+		}
+		case 4:
+		{	/* This case corresponds with check related to item 1e. */
+			csd->semid = csd->shmid = -12345; /* Just set to an arbitrary non-INVALID_SEMID/SHMID value. */
+			break;
+		}
+		case 5:
+		{	/* This case corresponds with check related to item 1e. */
+			csd->semid = csd->shmid = -12345; /* Just set to an arbitrary non-INVALID_SEMID/SHMID value. */
+			break;
+		}
+		case 6:
+		{	/* This case corresponds with check related to item 2b.
+			 *
+			 * Set current db header fields to match the requested fields to trigger a db "already open" check.
+			 */
+			csd->semid = buf->mesg.db_ipcs.semid;
+			buf->mesg.db_ipcs.shmid = INVALID_SHMID;
+			csd->gt_sem_ctime.ctime = buf->mesg.db_ipcs.gt_sem_ctime;
+			break;
+		}
+		case 7:
+		{	/* This case corresponds with check related to item 2b. */
+			csd->semid = buf->mesg.db_ipcs.semid;
+			buf->mesg.db_ipcs.shmid = INVALID_SHMID;
+			/* Set current and new sem ctime's to different values to trigger the inconsistent IPC state check. */
+			csd->gt_sem_ctime.ctime = 1;
+			buf->mesg.db_ipcs.gt_sem_ctime = 2;
+			break;
+		}
+		case 8:
+		{	/* This case corresponds with check related to item 2b.
+			 *
+			 * Just set current db header semid to an arbitrary non-INVALID_SEMID value that does not match new
+			 * semid (-12345) to trigger inconsistent IPC state check.
+			 */
+			csd->semid = -54321;
+			break;
+		}
+		case 9:
+		{	/* This case corresponds with check related to item 2c.
+			 *
+			 * Note: All checks corresponding to items 2c - 2d require the current semid to be INVALID_SEMID.
+			 * so the cases below mostly consist of setting csd->semid to INVALID_SEMID and the requested shmid
+			 * to a non-INVALID_SHMID value for checks corresponding to item 2d. For both 2c and 2d, the bulk of
+			 * the remaining "check triggering" code makes use of wb test case count logic in validate_ipcs_fields.
+			 * The code below exists just to force validate_ipc_fields to get to the checks corresponding to 2c - 2d.
+			 */
+			csd->semid = INVALID_SEMID;
+			break;
+		}
+		case 10:
+		{	/* This case corresponds with check related to item 2c. */
+			csd->semid = INVALID_SEMID;
+			break;
+		}
+		case 11:
+		{	/* This case corresponds with check related to item 2c. */
+			csd->semid = INVALID_SEMID;
+			break;
+		}
+		case 12:
+		{	/* This case corresponds with check related to item 2d. */
+			csd->semid = INVALID_SEMID;
+			buf->mesg.db_ipcs.shmid = -12345;	/* Force to an arbitrary non-INVALID_SHMID value which should cause shmctl() to fail. */
+			break;
+		}
+		case 13:
+		{	/* This case corresponds with check related to item 2d. */
+			csd->semid = INVALID_SEMID;
+			buf->mesg.db_ipcs.shmid = -12345;
+			break;
+		}
+		case 14:
+		{	/* This case corresponds with check related to item 2d. */
+			csd->semid = INVALID_SEMID;
+			buf->mesg.db_ipcs.shmid = -12345;
+			break;
+		}
+		default:
+		{
+			break;
+		}
+	}
+}
+#endif
 
 #ifdef __MVS__
 boolean_t gtm_tag_error(char *filename, int realtag, int desiredtag)

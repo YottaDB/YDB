@@ -53,7 +53,6 @@ gv_select
 jnl2ext
 jnlext_write
 jnlpool_hasnt_overflowed
-mu_all_version_standalone
 mu_clsce
 mu_decrypt
 mu_extr_gblout
@@ -107,6 +106,7 @@ mubfilcpy
 mubgetfil
 mubinccpy
 mup_bak_sys
+is_valid_regname
 mupip_backup
 mupip_cmd_disallow
 mupip_create

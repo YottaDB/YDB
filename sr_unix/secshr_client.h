@@ -1,6 +1,7 @@
 /****************************************************************
  *                                                              *
- *      Copyright 2011 Fidelity Information Services, Inc	*
+ * Copyright (c) 2011-2026 Fidelity National Information	*
+ * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *                                                              *
  *      This source code contains the intellectual property     *
  *      of its copyright holder(s), and is made available       *
@@ -12,7 +13,7 @@
 #ifndef SECSHR_CLIENT_HANDLER_INCLUDED
 #define SECSHR_CLIENT_HANDLER_INCLUDED
 
-void client_timer_handler(void);
+void client_timer_handler(TID tid, int4 len, void *data);
 int send_mesg2gtmsecshr(unsigned int, unsigned int, char *, int);
 int create_server(void);
 

@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2016-2023 Fidelity National Information	*
+ * Copyright (c) 2016-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -33,7 +33,7 @@ MBSTART {														\
 #define CHECKFORMULTIGENMJLS
 #endif
 
-void jnl_file_close_timer(void);
+void jnl_file_close_timer(TID tid, int4 hd_len, void *);
 #if defined(CHECKFORMULTIGENMJLS)
 boolean_t checkformultigenmjls(int pid);
 void displayopenjnlfiles(int pid);

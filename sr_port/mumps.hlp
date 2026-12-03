@@ -3661,40 +3661,52 @@
     SET ^ID(NEXT)=RECORD,^XID(ZIP,NEXT)=""
     TCOMMIT
 
-   %GTM-I-TPRESTART, Database /gbls/dtx/dtx.dat; code: L; blk: 0x00BA13DD in glbl: ^DTX; pvtmods: 0, blkmods: 1, blklvl: 1, type: 4, readset: 3, writeset: 1, local_tn: 0x00000000000002D0, zpos: LABEL+108^ROUTINENAME
+   %GTM-I-TPRESTART, Database /gbls/dtx/dtx.dat; code: L; blk: 0x00BA13DD in glbl: ^DTX; pvtmods: 0, blkmods: 1, blklvl: 1, type: 4, readset: 3, writeset: 1, local_tn: 0x00000000000002D0, zpos: LABEL+108^ROUTINENAME, tspos: LABEL+208^OTHERNAME, logtag: -
 
-     * pvtmods - Is always less than or equal to blkmods. This means it can
-       be 1 only if "blkmods" is also 1. If it is 1, it means that process P1
-       was planning to UPDATE (not just READ) the block number (indicated as
-       "blk: ..." in the TPRESTART message) as part of its TP transaction.
-     * blkmods - Is either 1 or 0. 1 implies the transaction restarted
-       because this process (P1) is attempting to READ/UPDATE a block that
-       has concurrently been updated by another process (P2) since P1 access
-       the block as part of its TP transaction. This means the "code: ..."
-       output in the TPRESTART message will have L as the last letter. 0
-       implies the restart occurred because of a different reason. The "code:
-       ..." then has something other than "L" as the last letter. Note that
-       each letter in "code: ..." corresponds to the failure code in each
-       try/retry in the order of occurrence.
-     * blklvl - Is the level in the GDS structure of the block ("blk: ..."
-       field in the TPRESTART message) that caused the TP restart.
-     * type - A value of 0,1,2,4 shows the restart occurred in the TP
+     * code shows up to four restart codes as documented in the GT.M
+       Administration and Operations Guide.
+     * blk gives the block where contention caused a RESTART.
+     * glbl gives the global
+     * pvtmods (a subset of blkmods) is always less than or equal to blkmods.
+       This means it can be 1 only if "blkmods" is also 1. If it is 1, it
+       means that process P1 was planning to UPDATE (not just READ) the block
+       number (indicated as "blk: ..." in the TPRESTART message) as part of
+       its TP transaction.
+     * blkmods is either 1 or 0. 1 implies the transaction restarted because
+       this process (P1) is attempting to READ/UPDATE a block that has
+       concurrently been updated by another process (P2) since P1 access the
+       block as part of its TP transaction. This means the "code: ..." output
+       in the TPRESTART message will have L as the last letter. 0 implies the
+       restart occurred because of a different reason. The "code: ..." then
+       has something other than "L" as the last letter. Note that each letter
+       in "code: ..." corresponds to the failure code in each try/retry in
+       the order of occurrence.
+     * blklvl gives the block level in the GDS structure of the block ("blk:
+       ..." field in the TPRESTART message) that caused the TP restart.
+     * type - a value of 0,1,2,4 shows the restart occurred in the TP
        transaction BEFORE executing TCOMMIT; 1 means searching, 2 means
        reading, 3 means committing, 4 means validating history, and 0 means
        others.
-     * readset - The number of GDS blocks that accessed as part of this TP
-       transaction in the region containing the global ("glbl: ..." in the
+     * readset gives the number of GDS blocks that accessed as part of this
+       TP transaction in the region containing the global ("glbl: ..." in the
        TPRESTART message).
-     * writeset - Out of the readset number, the number of GDS blocks this
-       process was attempting to UPDATE as part of this TP transaction in the
-       region containing the global ("glbl: ..." in the TPRESTART message).
-     * local_tn - This is a never-decreasing counter (starting at 1 at
-       process startup) incremented for every new TP transaction, TP restart,
-       and TP rollback. Two TPRESTART messages by the same process should
-       never have the same value of local_tn. The difference between the
-       local_tn values of two messages from the same process indicates the
-       number of TP transactions done by that process in the time interval
-       between the two messages.
+     * writeset gives the number of GDS blocks this process was attempting to
+       UPDATE as part of this TP transaction in the region containing the
+       global ("glbl: ..." in the TPRESTART message).
+     * local_tn gives the current transaction relative time stamp which is a
+       never-decreasing counter (starting at 1 at process startup)
+       incremented for every new TP transaction, TP restart, and TP rollback.
+       Two TPRESTART messages by the same process should never have the same
+       value of local_tn. The difference between the local_tn values of two
+       messages from the same process indicates the number of TP transactions
+       done by that process in the time interval between the two messages.
+     * zpos gives the $ZPOSITION of the line of M code where GT.M detected
+       the need to restart the transaction.
+     * tspos gives the $ZPOSITION of the last TSTART, which may be of an
+       active, completed or incrementally rolledback sub-transaction.
+     * logtag is an application-specific context/workflow/note that defaults
+       to a dash (-) which an application can add using VIEW "LOGTAG":expr
+       where the expression specifies up to 15 characters.
 
    **Note**
 
@@ -5227,6 +5239,24 @@
 
    Note that it is not possible to perform the operations of
    gtm_nontprestart_log_first with VIEW "LOGNONTP"[:intexpr].
+
+4 LOGTAG
+   LOGTAG
+
+   Adds application or workflow specific context to the operator log messages
+   that carry a logtag field - currently TPRESTART, NONTPRESTART and
+   TPNOTACID.
+
+   VIEW "LOGTAG":expr sets the logtag field of those messages to the value of
+   expr, which must be no longer than 15 characters and must contain only
+   printable ASCII characters; otherwise GT.M issues a VIEWCMD error. VIEW
+   "LOGTAG" with no expr, or with an empty string, restores the default value
+   of a dash (-), which is also the value for a process that has never issued
+   VIEW "LOGTAG".
+
+   The value applies only to the current process and remains in effect until
+   changed or until the process terminates; it is not affected by transaction
+   restarts or rollbacks. $VIEW("LOGTAG") returns the current value.
 
 4 LOGTPRESTART
    LOGTPRESTART
@@ -9051,6 +9081,10 @@
    | "LINK"            | none         | Returns the current relink          |
    |                   |              | recursive setting of ZLINK.         |
    |-------------------+--------------+-------------------------------------|
+   |                   |              | Returns the current logtag content  |
+   | "LOGTAG"          | none         | or "-" (dash) if logtag has no      |
+   |                   |              | current value.                      |
+   |-------------------+--------------+-------------------------------------|
    |                   |              | returns the number of references by |
    |                   |              | alias containers to the array       |
    |                   | local        | associated with an unsubscripted    |
@@ -12711,11 +12745,13 @@
    ^X=2,will set ^Y to 5 in 5 seconds...^Y=5...committed.
    (^X,^Y)=(2,5)
    ^X=3,will set ^Y to 7 in 7 seconds...
-   In $ETRAP handler. Error was: 150377322,longtran+5^tptimeout,%GTM-E-TPTIMEOUT, Transaction timeout after 0 restart(s) and 5 grace period(s) from longtran+5^tptimeout routine_path
+   In $ETRAP handler. Error was: 150377322,longtran+5^tptimeout,%GTM-E-TPTIMEOUT, Transaction timeout after 0 restart(s) and 2 of 2 subintervals of $ZMAXTPTIME (6000 ms) from longtran+5^tptimeout;  TSTART at lon
+   gtran+1^tptimeout; tspos: longtran+1^tptimeout
    Rolled back transaction.
    (^X,^Y)=(2,5)
    ^X=3,will set ^Y to 9 in 9 seconds...
-   In $ETRAP handler. Error was: 150377322,longtran+5^tptimeout,%GTM-E-TPTIMEOUT, Transaction timeout after 0 restart(s) and 5 grace period(s) from longtran+5^tptimeout routine_path
+   In $ETRAP handler. Error was: 150377322,longtran+5^tptimeout,%GTM-E-TPTIMEOUT, Transaction timeout after 0 restart(s) and 2 of 2 subintervals of $ZMAXTPTIME (6000 ms) from longtran+5^tptimeout;  TSTART at lon
+   gtran+1^tptimeout; tspos: longtran+1^tptimeout
    Rolled back transaction.
    (^X,^Y)=(2,5)
    Done TP Timeout test - tptimeout
@@ -13608,13 +13644,13 @@
    $ZTIMEOUT controls a single process wide timer. The format of the
    $ZTIMEOUT ISV is:
 
-   $ZTIMeout=([timeout][:labelref])
+   $ZTIMeout=([timeout][:expr])
 
      o The optional timeout in seconds specifies with microsecond resolution
        how long from the current time the timer interrupts the process. If
        the specified timeout is negative, GT.M cancels the timer. If the
        timeout is zero, GT.M treats it as it would an XECUTE of the vector.
-     o The optional labelref specifies a code vector defining a fragment of M
+     o The optional expr specifies a code vector defining a fragment of M
        code to which GT.M transfers control as if with an XECUTE when the
        timeout expires. If the timeout is missing, the assignment must start
        with a colon and only changes the vector, and in this case, if the
@@ -13629,15 +13665,15 @@
    current $ETRAP or $ZTRAP. When a $ZTIMEOUT expires, it invokes one of
    three possible vectors:
 
-     o Its own labelref, which creates a new stack frame, from which it
-       returns to the point at which it was recognized - similar to what
-       happens for $ZINTERUPT when it recognizes a MUPIP INTRPT; see WARNING
-       below
-     o If labelref is not specified and $ETRAP is specified, it envokes the
+     o Its own code vector specified by expr, which creates a new stack
+       frame, from which it returns to the point at which it was recognized -
+       similar to what happens for $ZINTERUPT when it recognizes a MUPIP
+       INTRPT; see WARNING below
+     o If expr is not specified and $ETRAP is specified, it envokes the
        $ETRAP code, which it acts like an error and operates as if in the
        current frame, implicitly dropping the current frame when the $ETRAP
        vector processing completes
-     o If labelref is not specified and $ZTRAP is specified, it invokes the
+     o If expr is not specified and $ZTRAP is specified, it invokes the
        $ZTRAP code, acting like an error whose behavior is subject to
        $gtm_ztrap_form; for additional information, refer to the $ZTRAP
        documentation
@@ -13650,7 +13686,7 @@
    When none of the vectors are specified, a $ZTIMEOUT expiration results in
    the termination of the process
 
-   Using a [Z}GOTO that stays within a $ZTIMEOUT labelref vector frame may
+   Using a [Z}GOTO that stays within a $ZTIMEOUT expr code vector frame may
    cause undefined and undesirable behavior
 
    GT.M rejects an attempted KILL of $ZTIMeout with the VAREXPECTED error and

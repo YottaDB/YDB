@@ -997,7 +997,7 @@ void util_cond_flush(void)
  * UTIL_OUT_SYSLOG_INTERVAL in attempt to interrupt util_outbuff construction and overwrite the
  * buffer's contents.
  */
-void util_out_syslog_dump(void)
+void util_out_syslog_dump(TID tid, int4 len, void *data)
 {
 	util_out_print("Just some white-box test message long enough to ensure that "
 			"whatever under-construction util_out buffer is not damaged.\n", OPER);

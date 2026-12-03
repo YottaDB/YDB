@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2023 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -16,12 +16,14 @@
 boolean_t util_is_log_open(void);
 
 #include "gtm_stdio.h"		/* for FILE * */
+#include "gt_timer.h"		/* for TID */
+
 void		util_in_open(void *);
 char		*util_input(char *buffer, int buffersize, FILE *fp, boolean_t remove_leading_spaces);
 void		util_out_print_gtmio(caddr_t message, int flush, ...);
 boolean_t	util_out_save(char *dst, int *dstlen_ptr);
 #ifdef DEBUG
-void		util_out_syslog_dump(void);
+void		util_out_syslog_dump(TID tid, int4 len, void *data);
 
 #define		UTIL_OUT_SYSLOG_INTERVAL 50
 #endif

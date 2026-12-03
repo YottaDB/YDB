@@ -14,6 +14,7 @@
 
 #include "gtm_string.h"
 
+#include "gtm_fcntl.h"		/* Needed for AIX's silly open to open64 translations */
 #include "gdsroot.h"
 #include "gdsblk.h"
 #include "gdskill.h"
@@ -56,6 +57,7 @@
 #include "format_targ_key.h"
 #include "mupip_reorg_encrypt.h"
 #include "process_reorg_encrypt_restart.h"
+#include "tpnotacid_chk_inline.h"
 #ifdef GTM_TRIGGER
 #include "gv_trigger.h"
 #include "gtm_trigger.h"
@@ -181,7 +183,7 @@ int tp_restart(int newlevel, boolean_t handle_errors_internally)
 	gd_region		*restart_reg, *reg;
 	gv_namehead		*gvt;
 	jnlpool_addrs_ptr_t	save_jnlpool;
-	mstr			gvname_mstr, reg_mstr;
+	mstr			gvname_mstr, reg_mstr, tspos_pos;
 	mv_stent		*mvc;
 	mval			beganHere;
 	sgmnt_addrs		*csa, *jpl_csa;
@@ -222,6 +224,7 @@ int tp_restart(int newlevel, boolean_t handle_errors_internally)
 	if (TPRESTART_STATE_NORMAL == tprestart_state)
 	{	/* Only do if a normal invocation - otherwise we've already done this code for this TP restart */
 #	endif
+		TPTIMEOUT_CHECK_EXPIRY;
 		/* Increment restart counts for each region in this transaction */
 		for (tr = tp_reg_list; NULL != tr; tr = tr->fPtr)
 		{
@@ -270,8 +273,23 @@ int tp_restart(int newlevel, boolean_t handle_errors_internally)
 				gvt = gv_target;
 			if ((NULL == gvt) || (NULL == gvt->gd_csa))
 			{
-				gvname_mstr.addr = (char *)gvname_unknown;
-				gvname_mstr.len = gvname_unknown_len;
+				switch (status)
+				{
+				case cdb_sc_optrestart:						/* application command, not GT.M */
+					gvname_mstr.addr = (char *)gvname_trestart;
+					gvname_mstr.len = gvname_trestart_len;
+					break;
+				case cdb_sc_badbitmap:
+				case cdb_sc_bmlmod:
+					assert(IS_BITMAP_BLK(TAREF1(t_fail_hist_blk, t_tries)));
+					gvname_mstr.addr = (char *)gvname_bitmap;
+					gvname_mstr.len = gvname_bitmap_len;
+					break;
+				default:
+					gvname_mstr.addr = (char *)gvname_unknown;
+					gvname_mstr.len = gvname_unknown_len;
+					break;
+				}
 			} else if (gvt->gd_csa->dir_tree == gvt)
 			{
 				gvname_mstr.addr = (char *)gvname_dirtree;
@@ -338,21 +356,23 @@ int tp_restart(int newlevel, boolean_t handle_errors_internally)
 				}
 			}
 			assert((cdb_sc_blkmod != t_fail_hist[t_tries]) || (0 != TAREF1(t_fail_hist_blk, t_tries)));
+			GET_TS_POSITION(&tspos_pos);
 			if (cdb_sc_blkmod != status)
 			{
-				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(18) ERR_TPRESTART, 16, reg_mstr.len, reg_mstr.addr,
-					c, &fail_hist, &(TAREF1(t_fail_hist_blk, t_tries)), gvname_mstr.len,
-					gvname_mstr.addr, 0, 0, 0, tp_blkmod_nomod,
+				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(22) ERR_TPRESTART, 20, RTS_ERROR_MSTR(&reg_mstr),
+					c, &fail_hist, &(TAREF1(t_fail_hist_blk, t_tries)), RTS_ERROR_MSTR(&gvname_mstr),
+					0, 0, 0, tp_blkmod_nomod,
 					(NULL != sgm_info_ptr) ? sgm_info_ptr->num_of_blks : 0,
 					(NULL != sgm_info_ptr) ? sgm_info_ptr->cw_set_depth : 0, &local_tn,
-					(TREF(tp_restart_entryref)).str.len, (TREF(tp_restart_entryref)).str.addr);
+					RTS_ERROR_MSTR(&((TREF(tp_restart_entryref)).str)), RTS_ERROR_MSTR(&tspos_pos),
+					RTS_ERROR_MSTR(&(TREF(logtag_value))));
 			} else
 			{
-				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(18) ERR_TPRESTART, 16, reg_mstr.len, reg_mstr.addr,
-					c, &fail_hist, &(TAREF1(t_fail_hist_blk, t_tries)), gvname_mstr.len,
-					gvname_mstr.addr, n_pvtmods, n_blkmods, TREF(blkmod_fail_level), TREF(blkmod_fail_type),
-					sgm_info_ptr->num_of_blks, sgm_info_ptr->cw_set_depth, &local_tn,
-					(TREF(tp_restart_entryref)).str.len, (TREF(tp_restart_entryref)).str.addr);
+				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(22) ERR_TPRESTART, 20, RTS_ERROR_MSTR(&reg_mstr),
+					c, &fail_hist, &(TAREF1(t_fail_hist_blk, t_tries)), RTS_ERROR_MSTR(&gvname_mstr),n_pvtmods,
+					n_blkmods, TREF(blkmod_fail_level), TREF(blkmod_fail_type), sgm_info_ptr->num_of_blks,
+					sgm_info_ptr->cw_set_depth, &local_tn, RTS_ERROR_MSTR(&((TREF(tp_restart_entryref)).str)),
+					RTS_ERROR_MSTR(&tspos_pos), RTS_ERROR_MSTR(&(TREF(logtag_value))));
 			}
 			TAREF1(tp_fail_hist, t_tries) = NULL;
 			TAREF1(tp_fail_hist_reg, t_tries) = NULL;

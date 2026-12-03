@@ -165,7 +165,7 @@ STATICFNDCL	void	gtmrecv_updresync_histinfo_get(int4 index, repl_histinfo *histi
 STATICFNDCL	void	gtmrecv_process_need_strminfo_msg(repl_needstrminfo_msg_ptr_t need_strminfo_msg);
 STATICFNDCL	void	gtmrecv_process_need_histinfo_msg(repl_needhistinfo_msg_ptr_t need_histinfo_msg, repl_histinfo *histinfo);
 STATICFNDCL	void	do_main_loop(boolean_t crash_restart);
-STATICFNDCL	void	gtmrecv_heartbeat_timer(TID tid, int4 interval_len, int *interval_ptr);
+STATICFNDCL	void	gtmrecv_heartbeat_timer(TID tid, int4 interval_len, void *interval_ptr_vp);
 STATICFNDCL	void	gtmrecv_main_loop(boolean_t crash_restart);
 #ifdef GTM_TLS
 STATICFNDCL	boolean_t gtmrecv_exchange_tls_info(uint4 remote_API_ver, uint4 remote_lib_ver);
@@ -2035,7 +2035,7 @@ STATICFNDEF void process_tr_buff(int msg_type)
 				assert(JRT_HISTREC == pool_histrec->jrec_type);
 				assert(pool_histrec->forwptr == SIZEOF(repl_histrec_jnl_t));
 				pool_histinfo = &pool_histrec->histcontent;
-				/* UUID: 3709abf0-1f9f-40d3-bf22-5fc16e1f831c
+				/* 
 				 * "pool_histinfo->strm_index" came in over the wire from the source server. It is later
 				 * used (directly, and via "cur_histinfo") to index "last_rcvd_strm_histinfo[]" and
 				 * "is_valid_strm_histinfo[]" (both MAX_SUPPL_STRMS-sized) in shared memory, and is also
@@ -3116,7 +3116,6 @@ STATICFNDEF void do_main_loop(boolean_t crash_restart)
 				if (0 >= hdr_msg_len)
 					WACKY_MESSAGE(hdr_msg_type, &gtmrecv_sock_fd, 2);	/* invalid length - overflow */
 				msg_type = hdr_msg_type & REPL_TR_CMP_MSG_TYPE_MASK;
-				/* UUID: 52758346-b75d-4afd-8867-7dba9277a2ef */
 				switch (msg_type)
 				{
 					case REPL_HEARTBEAT:
@@ -3158,7 +3157,14 @@ STATICFNDEF void do_main_loop(boolean_t crash_restart)
 							WACKY_MESSAGE(hdr_msg_type, &gtmrecv_sock_fd, 2);
 						break;
 #					endif
+					case REPL_TR_CMP_JNL_RECS2:
+						if (REPL_MSG_HDRLEN2 > hdr_msg_len)
+							WACKY_MESSAGE(hdr_msg_type, &gtmrecv_sock_fd, 2);
+						break;
+					case REPL_TR_CMP_JNL_RECS:
 					default:
+						if (REPL_MSG_HDRLEN > hdr_msg_len)
+							WACKY_MESSAGE(hdr_msg_type, &gtmrecv_sock_fd, 2);
 						break;
 				}
 				if (REPL_TR_CMP_JNL_RECS == msg_type)
@@ -3193,7 +3199,6 @@ STATICFNDEF void do_main_loop(boolean_t crash_restart)
 						cmpmsgp->cmplen = GTM_BYTESWAP_32(cmpmsgp->cmplen);
 						cmpmsgp->uncmplen = GTM_BYTESWAP_32(cmpmsgp->uncmplen);
 					}
-					// UUID: 6fcd60a1-b03a-4ea1-8365-60f62a1576ab (f017)
 					gtmrecv_repl_cmpmsglen = hdr_msg_len - processed_hdrlen;
 					gtmrecv_repl_uncmpmsglen = cmpmsgp->uncmplen;
 					assert(0 < gtmrecv_repl_cmpmsglen);
@@ -3917,8 +3922,10 @@ void repl_cmp_solve_rcv_timeout(void)
 	assertpro(FALSE);
 }
 
-STATICFNDEF void gtmrecv_heartbeat_timer(TID tid, int4 interval_len, int *interval_ptr)
+STATICFNDEF void gtmrecv_heartbeat_timer(TID tid, int4 interval_len, void *interval_ptr_vp)
 {
+	int	*interval_ptr = interval_ptr_vp;
+
 	assert(0 != gtmrecv_now);
 	UNIX_ONLY(assert(*interval_ptr == heartbeat_period);)	/* interval_len and interval_ptr are dummies on VMS */
 	gtmrecv_now += heartbeat_period;

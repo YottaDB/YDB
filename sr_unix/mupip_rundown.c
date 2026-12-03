@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2025 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -57,6 +57,7 @@
 #include "ipcrmid.h"
 #include "do_semop.h"
 #include "mu_rndwn_rlnkctl.h"
+#include "is_valid_regname.h"
 
 GBLREF	bool			in_backup;
 GBLREF	bool			error_mupip;
@@ -124,8 +125,10 @@ void mupip_rundown(void)
 				mupip_exit(ERR_MUQUALINCOMP);
 			if (arg_present && !file && !region)
 			{
-				util_out_print("MUPIP RUNDOWN only accepts a parameter when -FILE or -REGION is specified.", TRUE);
-				mupip_exit(ERR_MUPCLIERR);
+				if (is_valid_regname("WHAT"))
+					region = TRUE;
+				else
+					file = TRUE;
 			}
 			is_what = FALSE;
 		}
@@ -149,7 +152,7 @@ void mupip_rundown(void)
 	if (region)
 	{
 		gvinit();
-		mu_getlst(is_what ? "WHAT" : "R_OR_F_NAME" , SIZEOF(tp_region));
+		mu_getlst(is_what ? "WHATDIR" : WHATREG, SIZEOF(tp_region));
 		rptr = grlist;
 		if (error_mupip)
 			exit_status = ERR_MUNOTALLSEC;
@@ -158,7 +161,7 @@ void mupip_rundown(void)
 		mu_gv_cur_reg_init();
 		seg = gv_cur_region->dyn.addr;
 		seg->fname_len = MAX_FN_LEN;
-		if (!cli_get_str(is_what ? "WHAT" : "R_OR_F_NAME",  (char *)&seg->fname[0], &seg->fname_len))
+		if (!cli_get_str(is_what ? "WHATDIR" : WHATFILE, (char *)&seg->fname[0], &seg->fname_len))
 			mupip_exit(ERR_MUNODBNAME);
 		seg->fname[seg->fname_len] = '\0';
 		rptr = &single;		/* a dummy value that permits one trip through the loop */

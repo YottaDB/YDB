@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2025 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -12,6 +12,8 @@
 
 #ifndef TP_TIMEOUT_H_INCLUDED
 #define TP_TIMEOUT_H_INCLUDED
+
+#include "gt_timer.h"
 
 /* Uncomment below to enable tptimeout defer trace */
 /* #define DEBUG_TPTIMEOUT_DEFERRAL */
@@ -36,7 +38,7 @@ void tp_clear_timeout(boolean_t clear_in_timed_tn);
 
 /* Used in transfer table for signaling exception */
 void tp_timeout_action(void);
-void tp_expire_now(void);
+void tp_expire_now(TID tid, int4 len, void *data);
 void tptimeout_set(int4 dummy_param);
 
 #endif

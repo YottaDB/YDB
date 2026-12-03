@@ -120,13 +120,13 @@ GBLREF command_qualifier	glb_cmd_qlf, cmd_qlf;
 GBLREF lv_val			*zsrch_var, *zsrch_dir1, *zsrch_dir2;
 GBLREF symval			*curr_symval;
 GBLREF boolean_t		is_replicator;
-GBLREF void			(*ctrlc_handler_ptr)();
+GBLREF gtm_siginfo_handler_t	ctrlc_handler_ptr;
 GBLREF boolean_t		gtm_utf8_mode;
 GBLREF casemap_t		casemaps[];
 GBLREF void             	(*cache_table_relobjs)(void);   /* Function pointer to call cache_table_rebuild() */
-GBLREF ch_ret_type		(*ht_rhash_ch)();		/* Function pointer to hashtab_rehash_ch */
-GBLREF ch_ret_type		(*jbxm_dump_ch)();		/* Function pointer to jobexam_dump_ch */
-GBLREF ch_ret_type		(*stpgc_ch)();			/* Function pointer to stp_gcol_ch */
+GBLREF ch_fptr_type		ht_rhash_ch;			/* Function pointer to hashtab_rehash_ch */
+GBLREF ch_fptr_type		jbxm_dump_ch;			/* Function pointer to jobexam_dump_ch */
+GBLREF ch_fptr_type		stpgc_ch;			/* Function pointer to stp_gcol_ch */
 GBLREF enum gtmImageTypes	image_type;
 GBLREF int			init_xfer_table(void);
 GBLREF void 			(*primary_exit_handler)(void);

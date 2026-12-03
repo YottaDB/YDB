@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2024 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -90,13 +90,6 @@ error_def(ERR_JNLREADEOF);
 error_def(ERR_SYSCALL);
 
 #define STUCK_TIME	(16 * MILLISECS_IN_SEC)
-
-static	void	(* const extraction_routine[])() =
-{
-#define JNL_TABLE_ENTRY(rectype, extract_rtn, label, update, fixed_size, is_replicated)	extract_rtn,
-#include "jnl_rec_table.h"
-#undef JNL_TABLE_ENTRY
-};
 
 uint4	mur_forward(jnl_tm_t min_broken_time, seq_num min_broken_seqno, seq_num losttn_seqno)
 {

@@ -338,6 +338,7 @@ short iopi_open(io_log_name *dev_name, mval *pp, int fd, mval *mspace, int4 time
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
+	out_com_buf[0] = '\0';
 	iod = dev_name->iod;
 	while (iop_eol != *(pp->str.addr + p_offset))
 	{
@@ -417,7 +418,6 @@ short iopi_open(io_log_name *dev_name, mval *pp, int fd, mval *mspace, int4 time
 	/*Filter the command first, if required*/
 	if (RESTRICTED(pipe_filter))
 	{
-		/* UUID: 34d7bde7-1dca-4f5f-bef6-ffbda6dadfaa */
 		if (sparams[PSHELL])
 		{
 			PIPE_ERROR_INIT();

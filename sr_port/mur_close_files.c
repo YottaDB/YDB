@@ -95,7 +95,7 @@ GBLREF	reg_ctl_list		*mur_ctl;
 GBLREF	sgmnt_addrs		*cs_addrs;
 GBLREF	sgmnt_data		*cs_data;
 GBLREF	uint4			process_id;
-GBLREF	void			(*call_on_signal)();
+GBLREF	void			(*call_on_signal)(int);
 #ifdef DEBUG
 GBLREF	boolean_t		prin_out_dev_failure;
 GBLREF	bool			only_usr_jnlpool_flush;

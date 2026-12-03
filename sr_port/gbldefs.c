@@ -317,13 +317,13 @@ GBLDEF	boolean_t		is_tracing_on;
 GBLDEF	void			(*tp_timeout_start_timer_ptr)(int4 tmout_sec) = tp_start_timer_dummy;
 GBLDEF	void			(*tp_timeout_clear_ptr)(void) = tp_clear_timeout_dummy;
 GBLDEF	void			(*tp_timeout_action_ptr)(void) = tp_timeout_action_dummy;
-GBLDEF	void			(*ctrlc_handler_ptr)(void) = ctrlc_handler_dummy;
+GBLDEF	gtm_siginfo_handler_t	ctrlc_handler_ptr = ctrlc_handler_dummy;
 GBLDEF	int			(*op_open_ptr)(mval *v, mval *p, mval *t, mval *mspace) = op_open_dummy;
 GBLDEF	void			(*unw_prof_frame_ptr)(void) = unw_prof_frame_dummy;
 /* Initialized only in gtm_startup() */
-GBLDEF	void			(*jnl_file_close_timer_ptr)(void);
-GBLDEF	void			(*fake_enospc_ptr)(void);
-GBLDEF	void			(*simple_timeout_timer_ptr)(TID tid, int4 hd_len, boolean_t **timedout);
+GBLDEF	timer_hndlr		jnl_file_close_timer_ptr;
+GBLDEF	timer_hndlr		fake_enospc_ptr;
+GBLDEF	timer_hndlr		simple_timeout_timer_ptr;	/* Argument is boolean_t **timedout */
 
 #ifdef UTF8_SUPPORTED
 GBLDEF	u_casemap_t 		gtm_strToTitle_ptr;		/* Function pointer for gtm_strToTitle */
@@ -390,7 +390,7 @@ GBLDEF	int			mutex_wake_this_proc_len;
 GBLDEF	int			mutex_wake_this_proc_prefix_len;
 GBLDEF	fd_set			mutex_wait_on_descs;
 #endif
-GBLDEF	void			(*call_on_signal)();
+GBLDEF	void			(*call_on_signal)(int);
 GBLDEF	enum gtmImageTypes	image_type;	/* initialized at startup i.e. in dse.c, lke.c, gtm.c, mupip.c, gtmsecshr.c etc. */
 
 GBLDEF	parmblk_struct 		*param_list;	/* call-in parameters block (defined in unix/fgncalsp.h)*/
@@ -859,12 +859,12 @@ GBLDEF	mcalloc_hdr	*mcavailptr, *mcavailbase;
 GBLDEF	uint4		max_cache_memsize;		/* Maximum bytes used for indirect cache object code */
 GBLDEF	uint4		max_cache_entries;		/* Maximum number of cached indirect compilations */
 GBLDEF	void		(*cache_table_relobjs)(void);	/* Function pointer to call cache_table_rebuild() */
-GBLDEF	ch_ret_type	(*ht_rhash_ch)();		/* Function pointer to hashtab_rehash_ch */
-GBLDEF	ch_ret_type	(*jbxm_dump_ch)();		/* Function pointer to jobexam_dump_ch */
-GBLDEF	ch_ret_type	(*stpgc_ch)();			/* Function pointer to stp_gcol_ch */
+GBLDEF	ch_fptr_type	ht_rhash_ch;			/* Function pointer to hashtab_rehash_ch */
+GBLDEF	ch_fptr_type	jbxm_dump_ch;			/* Function pointer to jobexam_dump_ch */
+GBLDEF	ch_fptr_type	stpgc_ch;			/* Function pointer to stp_gcol_ch */
 #ifdef DEBUG
-GBLDEF	ch_ret_type	(*t_ch_fnptr)();		/* Function pointer to t_ch */
-GBLDEF	ch_ret_type	(*dbinit_ch_fnptr)();		/* Function pointer to dbinit_ch */
+GBLDEF	ch_fptr_type	t_ch_fnptr;			/* Function pointer to t_ch */
+GBLDEF	ch_fptr_type	dbinit_ch_fnptr;		/* Function pointer to dbinit_ch */
 #endif
 GBLDEF	cache_rec_ptr_t	pin_fail_cr;			/* Pointer to the cache-record that we failed while pinning */
 GBLDEF	cache_rec	pin_fail_cr_contents;		/* Contents of the cache-record that we failed while pinning */
@@ -999,7 +999,7 @@ GBLDEF	boolean_t	dollar_ztrigger_invoked;	/* $ZTRIGGER() was invoked on at least
 # ifdef DEBUG
   GBLDEF gv_trigger_t		*gtm_trigdsc_last;	/* For debugging purposes - parms gtm_trigger called with */
   GBLDEF gtm_trigger_parms	*gtm_trigprm_last;
-  GBLDEF ch_ret_type		(*ch_at_trigger_init)();	/* Condition handler in effect when gtm_trigger called */
+  GBLDEF ch_fptr_type		ch_at_trigger_init;	/* Condition handler in effect when gtm_trigger called */
 # endif
 GBLDEF	boolean_t	explicit_update_repl_state;	/* Initialized just before an explicit update invokes any triggers.
 							 * Set to 1 if triggering update is to a replicated database.

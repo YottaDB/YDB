@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2018 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -16,7 +16,7 @@
 #include "gt_timer.h"
 #include "have_crit.h"
 
-void wcs_clean_dbsync(TID tid, int4 hd_len, sgmnt_addrs **csaptr);
+void wcs_clean_dbsync(TID tid, int4 hd_len, void *csaptr_vp);	/* Takes a sgmnt_addrs **csaptr */
 
 #define	START_DBSYNC_TIMER(CSA, TIM_DEFER_DBSYNC)							\
 {													\

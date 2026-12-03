@@ -42,8 +42,6 @@ error_def(ERR_DEVOPENFAIL);
 error_def(ERR_TEXT);
 error_def(ERR_DEVNAMERESERVED);
 
-#define OPENTIMESTR "OPEN"
-
 int op_open(mval *device, mval *devparms, mval *timeout, mval *mspace)
 {
 	char		buf1[MAX_TRANS_NAME_LEN];	/* buffer to hold translated name */

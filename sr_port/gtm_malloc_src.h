@@ -328,9 +328,9 @@ GBLREF	int		mcavail;
 GBLREF	mcalloc_hdr	*mcavailptr, *mcavailbase;
 GBLREF	size_t		totalRallocGta;			/* Size allocated by gtm_text_alloc if at all */
 GBLREF	void		(*cache_table_relobjs)(void);	/* Function pointer to call cache_table_rebuild() */
-GBLREF	ch_ret_type	(*ht_rhash_ch)();		/* Function pointer to hashtab_rehash_ch */
-GBLREF	ch_ret_type	(*jbxm_dump_ch)();		/* Function pointer to jobexam_dump_ch */
-GBLREF	ch_ret_type	(*stpgc_ch)();			/* Function pointer to stp_gcol_ch */
+GBLREF	ch_fptr_type	ht_rhash_ch;			/* Function pointer to hashtab_rehash_ch */
+GBLREF	ch_fptr_type	jbxm_dump_ch;			/* Function pointer to jobexam_dump_ch */
+GBLREF	ch_fptr_type	stpgc_ch;			/* Function pointer to stp_gcol_ch */
 /* This var allows us to call ourselves but still have callerid info */
 GBLREF	volatile int4	fast_lock_count;		/* Stop stale/epoch processing while we have our parts exposed */
 OS_PAGE_SIZE_DECLARE

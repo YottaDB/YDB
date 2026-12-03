@@ -99,6 +99,7 @@
 #include "nametabtyp.h"
 #include "gtm_reservedDB.h"
 #include "localvarmonitor.h"
+#include "view.h"
 
 /* FOR REPLICATION RELATED GLOBALS */
 #include "repl_msg.h"
@@ -205,8 +206,11 @@ void gtm_threadgbl_init(void)
 	/* Add specific initializations if other than 0s here using the TREF() family of macros: */
 	(TREF(director_ident)).addr = TADR(director_string);
 	TREF(for_stack_ptr) = TADR(for_stack);
+	(TREF(logtag_value)).addr = TADR(logtag_buff);
+	MEMCPY_LIT(TADR(logtag_buff), "-");
+	(TREF(logtag_value)).len = sizeof("-") - 1;
 	(TREF(gtmprompt)).addr = TADR(prombuf);
-	(TREF(gtmprompt)).len = SIZEOF(DEFAULT_PROMPT) - 1;
+	(TREF(gtmprompt)).len = sizeof(DEFAULT_PROMPT) - 1;
 	TREF(lv_null_subs) = LVNULLSUBS_OK;	/* UNIX: set in gtm_env_init_sp(), VMS: set in gtm$startup() - init'd here
 							 * in case alternative invocation methods bypass gtm_startup()
 							 */

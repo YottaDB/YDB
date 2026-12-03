@@ -32,7 +32,7 @@ void iott_wteol(int4 val, io_desc *io_ptr)
 	assert(val);
 #ifdef UNIX
 	tt_ptr = (d_tt_struct *)io_ptr->dev_sp;
-	if (tt_ptr->mupintr)
+	if (io_ptr->mupintr)
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZINTRECURSEIO);
 #endif
 	ESTABLISH_GTMIO_CH(&io_ptr->pair, ch_set);

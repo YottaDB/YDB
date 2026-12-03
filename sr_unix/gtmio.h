@@ -37,6 +37,7 @@
  * DOWRITERC	Performs write, returns code 0 if okay, otherwise returns errno.
  * DOWRITERL	Performs write but returns length written or -1 if errno is set.
  * WRITEPIPE	Performs write to FIFO/pipe but individual writes (within loop) limited to system pipe buffer size
+ * WAIT_POLLOUT	Performs poll, returns code 1 if okay, 0 if interrupted, and -1 if expired or errno other than EINTR.
  */
 
 #ifndef GTMIO_Included
@@ -57,6 +58,7 @@
 # include "wbox_test_init.h"
 # include "get_fs_block_size.h"
 # include "min_max.h"
+# include "gtm_poll.h"
 #endif
 #include "stdio.h"
 
@@ -77,9 +79,7 @@ error_def(ERR_PREMATEOF);
 #define	DOWRITERL_A	DOWRITERL
 #endif
 
-#define MAX_FILE_OPEN_TRIES	20  /* polling count */
-#define WAIT_FOR_FILE_TIME	100 /* msec */
-#define WAIT_FOR_BLOCK_TIME	100 /* msec */
+#define WAIT_FOR_BLOCK_TIME		100 /* msec */
 
 #define IOCTL(FDESC, REQUEST, ARG, RC)			\
 MBSTART {						\
@@ -654,6 +654,32 @@ MBSTART {										\
 	/* assertpro(FALSE)? */								\
 } MBEND
 
+#define WAIT_POLLOUT(FILEDESC, RET)							\
+MBSTART {										\
+	int		poll_status;							\
+	nfds_t		poll_nfds;							\
+	struct pollfd	poll_fdlist[1];							\
+											\
+	RET = 1;									\
+	poll_fdlist[0].fd = FILEDESC;							\
+	poll_fdlist[0].events = POLLOUT;						\
+	poll_nfds = 1;									\
+	poll_status = poll(&poll_fdlist[0], poll_nfds, WAIT_FOR_BLOCK_TIME);		\
+	if (0 > poll_status)								\
+	{										\
+		if (EINTR != errno && EAGAIN != errno)					\
+		{									\
+			assert(FALSE);							\
+			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_SYSCALL,		\
+					5, LEN_AND_LIT("poll()"), CALLFROM, errno);	\
+		} else									\
+			RET = -1;							\
+	} else if (0 == poll_status)							\
+	{	/* poll timeout */							\
+		RET = 0;								\
+	} /* else RET = 1 */								\
+} MBEND
+
 #define DOWRITERC_RM(RM, FBUFF, FBUFF_LEN, RC)									\
 MBSTART {													\
 	if (0 == RM->fsblock_buffer_size)									\
@@ -671,6 +697,7 @@ MBSTART {													\
 		gtmioBuff = (sm_uc_ptr_t)(FBUFF);								\
 		for (;;)											\
 		{												\
+			/* use sleeps for fwrite() since it does not support nonblocking or polling behavior */	\
 			DEFER_INTERRUPTS(INTRPT_IN_IO_WRITE, prev_intrpt_state);				\
 			gtmioStatus = fwrite(gtmioBuff, 1, gtmioBuffLen, RM->filstr); /* BYPASSOK("fwrite") */	\
 			ENABLE_INTERRUPTS(INTRPT_IN_IO_WRITE, prev_intrpt_state);				\
@@ -705,29 +732,41 @@ MBSTART {											\
 	size_t		gtmioBuffLen;								\
 	sm_uc_ptr_t	gtmioBuff;								\
 	int		block_cnt = 0;								\
+	int		poll_return = 0;							\
+	int		save_errno;								\
+												\
 	gtmioBuffLen = FBUFF_LEN;								\
 	gtmioBuff = (sm_uc_ptr_t)(FBUFF);							\
 	for (;;)										\
 	{											\
 		if (-1 != (gtmioStatus = write(FDESC, gtmioBuff, gtmioBuffLen)))		\
 		{										\
+			block_cnt = poll_return = 0;						\
 			gtmioBuffLen -= gtmioStatus;						\
 			if (0 == gtmioBuffLen)							\
 				break;								\
 			gtmioBuff += gtmioStatus;						\
-		}										\
-		else if (EINTR != errno && EAGAIN != errno)					\
-			break;									\
-		else if (EAGAIN == errno)							\
+		} else										\
 		{										\
-			if (gtm_non_blocked_write_retries <= block_cnt)				\
+			save_errno = errno;							\
+			if (EINTR != errno && EAGAIN != errno)					\
 				break;								\
-			SHORT_SLEEP(WAIT_FOR_BLOCK_TIME);					\
-			block_cnt++;								\
+			else if (EAGAIN == errno)						\
+			{									\
+				if (gtm_non_blocked_write_retries <= block_cnt++)		\
+					break;							\
+				if (0 < poll_return)						\
+					SHORT_SLEEP(WAIT_FOR_BLOCK_TIME);			\
+				WAIT_POLLOUT(FDESC, poll_return);				\
+				if (0 > poll_return)						\
+				{								\
+					SHORT_SLEEP(WAIT_FOR_BLOCK_TIME);			\
+				}								\
+			}									\
 		}										\
 	}											\
 	if (-1 == gtmioStatus)		/* Had legitimate error - return it */			\
-		RC = errno;									\
+		RC = save_errno;								\
 	else if (0 == gtmioBuffLen)								\
 		RC = 0;										\
 	else											\
@@ -752,6 +791,7 @@ MBSTART {													\
 		gtmioBuff = (sm_uc_ptr_t)(FBUFF);								\
 		for (;;)											\
 		{												\
+			/* use sleeps for fwrite() since it does not support nonblocking or polling behavior */	\
 			DEFER_INTERRUPTS(INTRPT_IN_IO_WRITE, prev_intrpt_state);				\
 			gtmioStatus = fwrite(gtmioBuff, 1, gtmioBuffLen, RM->filstr); /* BYPASSOK("fwrite") */	\
 			ENABLE_INTERRUPTS(INTRPT_IN_IO_WRITE, prev_intrpt_state);				\
@@ -785,6 +825,8 @@ MBSTART {											\
 	size_t		gtmioBuffLen;								\
 	sm_uc_ptr_t	gtmioBuff;								\
 	int		block_cnt = 0;								\
+	int		poll_return = 0;							\
+	int		save_errno;								\
 												\
 	GBLREF	int	gtm_non_blocked_write_retries;						\
 												\
@@ -794,19 +836,28 @@ MBSTART {											\
 	{											\
 		if (-1 != (gtmioStatus = write(FDESC, gtmioBuff, gtmioBuffLen)))		\
 		{										\
+			block_cnt = poll_return = 0;						\
 			gtmioBuffLen -= gtmioStatus;						\
 			if (0 == gtmioBuffLen)							\
 				break;								\
 			gtmioBuff += gtmioStatus;						\
-		}										\
-		else if (EINTR != errno && EAGAIN != errno)					\
-			break;									\
-		else if (EAGAIN == errno)							\
+		} else										\
 		{										\
-			if (gtm_non_blocked_write_retries <= block_cnt)				\
+			save_errno = errno;							\
+			if (EINTR != errno && EAGAIN != errno)					\
 				break;								\
-			SHORT_SLEEP(WAIT_FOR_BLOCK_TIME);					\
-			block_cnt++;								\
+			else if (EAGAIN == errno)						\
+			{									\
+				if (gtm_non_blocked_write_retries <= block_cnt++)		\
+					break;							\
+				if (0 < poll_return)						\
+					SHORT_SLEEP(WAIT_FOR_BLOCK_TIME);			\
+				WAIT_POLLOUT(FDESC, poll_return);				\
+				if (0 > poll_return)						\
+				{								\
+					SHORT_SLEEP(WAIT_FOR_BLOCK_TIME);			\
+				}								\
+			}									\
 		}										\
 	}											\
 	if (-1 != gtmioStatus)									\
@@ -857,6 +908,9 @@ MBSTART {											\
 	size_t		shortBuffLen;								\
 	sm_uc_ptr_t	gtmioBuff;								\
 	int		block_cnt = 0;								\
+	int		poll_return = 0;							\
+	int		save_errno;								\
+												\
 	gtmioBuffLen = FBUFF_LEN;								\
 	gtmioBuff = (sm_uc_ptr_t)(FBUFF);							\
 	for (;;)										\
@@ -864,23 +918,32 @@ MBSTART {											\
 		shortBuffLen = MIN(PIPESZ, gtmioBuffLen);					\
 		if (-1 != (gtmioStatus = write(FDESC, gtmioBuff, shortBuffLen)))		\
 		{										\
+			block_cnt = poll_return = 0;						\
 			gtmioBuffLen -= gtmioStatus;						\
 			if (0 == gtmioBuffLen)							\
 				break;								\
 			gtmioBuff += gtmioStatus;						\
-		}										\
-		else if (EINTR != errno && EAGAIN != errno)					\
-			break;									\
-		else if (EAGAIN == errno)							\
+		} else										\
 		{										\
-			if (gtm_non_blocked_write_retries <= block_cnt)				\
+			save_errno = errno;							\
+			if (EINTR != errno && EAGAIN != errno)					\
 				break;								\
-			SHORT_SLEEP(WAIT_FOR_BLOCK_TIME);					\
-			block_cnt++;								\
+			else if (EAGAIN == errno)						\
+			{									\
+				if (gtm_non_blocked_write_retries <= block_cnt++)		\
+					break;							\
+				if (0 < poll_return)						\
+					SHORT_SLEEP(WAIT_FOR_BLOCK_TIME);			\
+				WAIT_POLLOUT(FDESC, poll_return);				\
+				if (0 > poll_return)						\
+				{								\
+					SHORT_SLEEP(WAIT_FOR_BLOCK_TIME);			\
+				}								\
+			}									\
 		}										\
 	}											\
 	if (-1 == gtmioStatus)		/* Had legitimate error - return it */			\
-		RC = errno;									\
+		RC = save_errno;								\
 	else if (0 == gtmioBuffLen)								\
 		RC = 0;										\
 	else											\

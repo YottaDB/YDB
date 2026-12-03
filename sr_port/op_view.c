@@ -18,7 +18,7 @@
 #endif
 #include "gtm_string.h"
 #include "gtm_stdio.h"
-
+#include "gtm_ctype.h"		/* for ISPRINT_ASCII macro */
 #include "gtmio.h"
 #include "io.h"
 #include "util.h"
@@ -141,6 +141,8 @@ error_def(ERR_YDIRTSZ);
 error_def(ERR_ZDEFACTIVE);
 error_def(ERR_ACK);
 
+LITREF mval 		literal_one;
+
 #define MAX_YDIRTSTR 32
 #define ZDEFMIN 1024
 #define ZDEFDEF 32767
@@ -163,7 +165,7 @@ error_def(ERR_ACK);
 void	op_view(int numarg, mval *keyword, ...)
 {
 	boolean_t		dbgdmpenabled, found_reg, old_bool, was_crit, was_skip_gtm_putmsg;
-	char			*chptr, label_type[SIZEOF("lower") - 1];
+	char			*chptr, *chtop, label_type[SIZEOF("lower") - 1];
 	collseq			*new_lcl_collseq;
 	gd_addr			*addr_ptr;
 	gd_region		*reg, *r_top, *save_reg;
@@ -349,6 +351,26 @@ void	op_view(int numarg, mval *keyword, ...)
 					glb_cmd_qlf.qlf |= CQ_LOWER_LABELS;
 				cmd_qlf.qlf = glb_cmd_qlf.qlf;
 			}
+			break;
+		case VTK_LOGTAG:
+			if ((0 == parmblk.value->str.len) || (parmblk.value->str.addr == literal_one.str.addr))
+			{	/* length 0 or literal_one shows up as a dash (-) in the messages */
+				MEMCPY_LIT(TADR(logtag_buff), "-");
+				(TREF(logtag_value)).len = sizeof("-") - 1;
+				break;
+			}
+			for (chptr = parmblk.value->str.addr, chtop = chptr + parmblk.value->str.len; chptr < chtop; chptr++)
+			{	/* restrict to printable ASCII as the messages write the value verbatim to the operator log */
+				if (!ISPRINT_ASCII(*chptr))
+					break;
+			}
+			if ((LOGTAG_VALUE_MAXLEN < parmblk.value->str.len) || (chptr != chtop))
+			{
+				va_end(var);
+				RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(4) ERR_VIEWCMD, 2, RTS_ERROR_MVAL(parmblk.value));
+			}
+			memcpy(TADR(logtag_buff), parmblk.value->str.addr, parmblk.value->str.len);
+			(TREF(logtag_value)).len = parmblk.value->str.len;
 			break;
 		case VTK_NOISOLATION:
 			if (NOISOLATION_NULL == parmblk.ni_list.type)

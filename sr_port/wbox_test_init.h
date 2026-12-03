@@ -247,7 +247,15 @@ typedef enum {
 	WBTEST_RCVR_BAD_KEY_LEN,		/* 197 : Force bad key length in endian convert to trigger REPLXENDIANFAIL */
 	WBTEST_HELPOUT_TRIGNAMBAD,		/* 198 : Prevent asserts from tripping while intentionally fuzzing ^#t */
 	WBTEST_RCVR_BAD_STRM_INDEX,		/* 199 : Force bad strm_index in receiver to trigger REPLCOMM */
-	WBTEST_UPD_BAD_STRM_INDEX		/* 200 : Force bad strm_index in update process to trigger BADTRANS */
+	WBTEST_UPD_BAD_STRM_INDEX,		/* 200 : Force bad strm_index in update process to trigger BADTRANS */
+	WBTEST_RLNK_SHM_RESIZE,			/* 201 : Force shmstat.shm_segsz to zero to trigger ERR_REQRLNKCTLRNDWN */
+	WBTEST_RLNK_OWNER_MISMATCH,		/* 202 : Override shmstat.shm_perm.cuid to test relinkctl shm owner check */
+	WBTEST_SECSHR_FIELD_VALIDATION,		/* 203 : Force different invalid IPC header states to confirm validity
+						 *	 of relevant checks. */
+	WBTEST_ZSOCKET_OPTION,			/* 204 : Verify the correct length is calculated for $ZSOCKET("OPTION") */
+	WBTEST_SOCKET_SETSOCKOPT,		/* 205 : Force setsockopt() to fail (invalid level) for USE OPTIONS error path */
+	WBTEST_SOCK_PASS_NEG_HANDLE,		/* 206 : Pass socket handles with a negative length */
+	WBTEST_RTNOBJ_OWNER_MISMATCH,		/* 207 : Override rtnobj shmstat.shm_perm.cuid to test rtnobj shm owner check */
 
 	/* Note 1: when adding new white box test cases, please make use of WBTEST_ENABLED and WBTEST_ASSIGN_ONLY (defined below)
 	 * whenever applicable

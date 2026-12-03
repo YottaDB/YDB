@@ -1,6 +1,7 @@
 /****************************************************************
  *								*
- *	Copyright 2011 Fidelity Information Services, Inc	*
+ * Copyright (c) 2011-2026 Fidelity National Information	*
+ * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
@@ -19,8 +20,10 @@
 #include "gtmsource.h"
 #include "gtm_threadgbl.h"
 
-void gtmsource_jnl_release_timer(TID tid, int4 interval_len, int *interval_ptr)
+void gtmsource_jnl_release_timer(TID tid, int4 interval_len, void *interval_ptr_vp)
 {
+	int	*interval_ptr = interval_ptr_vp;
+
 	gtmsource_ctl_close();
 }
 

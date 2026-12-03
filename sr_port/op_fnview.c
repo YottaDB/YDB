@@ -50,7 +50,7 @@
 #include "gvnh_spanreg.h"
 #include "targ_alloc.h"
 #include "change_reg.h"
-# include "gtmlink.h"
+#include "gtmlink.h"
 #include "gtm_ctype.h"		/* for ISDIGIT_ASCII macro */
 #include "gvn2gds.h"
 #include "io.h"
@@ -419,6 +419,13 @@ void	op_fnview(int numarg, mval *dst, ...)
 			break;
 		case VTK_LABELS:
 			n = (cmd_qlf.qlf & CQ_LOWER_LABELS) ? 1 : 0;
+			break;
+		case VTK_LOGTAG:
+			assert(TADR(logtag_buff) == (TREF(logtag_value)).addr);	/* gtm_threadgbl_init assigned at process start */
+			assert((0 < (TREF(logtag_value)).len) && (LOGTAG_VALUE_MAXLEN >= (TREF(logtag_value)).len));
+			tmpstr.umstr = (TREF(logtag_value)).umstr;
+			s2pool(&tmpstr);
+			dst->str.umstr = tmpstr.umstr;;
 			break;
 		case VTK_LVNULLSUBS:
 			n = TREF(lv_null_subs);

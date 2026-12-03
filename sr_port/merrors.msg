@@ -708,7 +708,7 @@ DBCRERR		<Database file !AD, cr location 0x!XJ blk = 0x!16@XQ error: !AD was 0x!
 MUSTANDALONE	<Could not get exclusive access to !AD> /info /fao=2!/ansi=0/A
 MUNOACTION	<MUPIP unable to perform requested action> /error /fao=0!/ansi=0
 RMBIGSHARE	<File with BIGRECORD specified may only be shared if READONLY>/error/fao=0!/ansi=0
-TPRESTART	<Database !AD; code: !AD; blk: 0x!16@XQ in glbl: ^!AD; pvtmods: !UL, blkmods: !UL, blklvl: !UL, type: !UL, readset: !UL, writeset: !UL, local_tn: 0x!16@XQ, zpos: !AD> /info /fao=16!/ansi=0
+TPRESTART	<Database !AD; code: !AD; blk: 0x!16@XQ in glbl: ^!AD; pvtmods: !UL, blkmods: !UL, blklvl: !UL, type: !UL, readset: !UL, writeset: !UL, local_tn: 0x!16@XQ, zpos: !AD, tspos: !AD, logtag: !AD> /info /fao=20!/ansi=0
 SOCKWRITE	<Write to a socket failed> /error /fao=0!/ansi=0
 DBCNTRLERR	<Database file !AD: control error suspected but not found> /info /fao=2!/ansi=0
 NOTERMENV	<Environment variable TERM not set.  Assuming "unknown."> /info /fao=0!/ansi=0
@@ -799,7 +799,7 @@ REPLLOGOPN	<Replication subsystem could not open log file !AD: !AD.  Logging don
 REPLFILTER	<Replication filter subsystem failure>/error/fao=0!/ansi=0
 GBLMODFAIL	<Global variable Conflict Test failed.  Failure code: !AD.>/error/fao=2!/ansi=0
 TTLENGTHTOOBIG	<Terminal LENGTH exceeds the maximum allowed limit>/error/fao=0!/ansi=0
-TPTIMEOUT	<Transaction timeout after !UL restart(s) and !UL grace period(s) !AD !AD !AD>/warning/fao=8!/ansi=0
+TPTIMEOUT	<Transaction timeout after !UL restart(s) and !UL of !UL subintervals of $ZMAXTPTIME (!UL ms) from !AD; TSTART at !AD; tspos: !AD>/warning/fao=10!/ansi=0
 NORTN		<Routine name missing>/error/fao=0!/ansi=0
 JNLFILNOTCHG	<Journal file not changed>/error/fao=0!/ansi=0
 EVENTLOGERR	<Error in event logging subsystem>/error/fao=0!/ansi=0
@@ -992,7 +992,7 @@ FILERENAME	<File !AD is renamed to !AD>/info/fao=4!/ansi=0
 JNLBUFINFO	<Pid 0x!XL dsk 0x!XL free 0x!XL bytcnt 0x!XL io_in_prog 0x!XL fsync_in_prog 0x!XL dskaddr 0x!XL freeaddr 0x!XL qiocnt 0x!XL now_writer 0x!XL fsync_pid 0x!XL filesize 0x!XL cycle 0x!XL errcnt 0x!XL wrtsize 0x!XL fsync_dskaddr 0x!XL rsrv_free 0x!XL rsrv_freeaddr 0x!XL phase2_commit_index1 0x!XL phase2_commit_index2 0x!XL next_align_addr 0x!XL>/info/fao=21!/ansi=0
 SDSEEKERR	<Sequential device seek error - !AD>/error/fao=2!/ansi=0
 LOCALSOCKREQ	<LOCAL socket required>/error/fao=0!/ansi=0
-TPNOTACID	<!AD at !AD violates ACID properties of a TRANSACTION and could exceed !UL milliseconds; !UL RESTARTs have occurred>/warning/fao=6!/ansi=0
+TPNOTACID	<!AD at !AD violates ACID properties of a TRANSACTION with !UL of !UL RESTARTs; $gtm_tpnotacidtime (!UL ms); TSTART at !AD; tspos: !AD; logtag: !AD>/warning/fao=13!/ansi=0
 JNLSETDATA2LONG	<SET journal record has data of length !UL.  Target system cannot handle data more than !UL bytes.>/error/fao=2!/ansi=0
 JNLNEWREC	<Target system cannot recognize journal record of type !UL, last recognized type is !UL>/error/fao=2!/ansi=0
 REPLFTOKSEM	<Error with replication semaphores for instance file !AD>/error/fao=2!/ansi=0
@@ -1603,7 +1603,7 @@ INVZBREAK	<Cannot set ZBREAK in direct mode routine (GTM$DMOD)>/error/fao=0!/ans
 INVTMPDIR	<Value or default for $gtm_tmp is either not found or not a directory (!AD) - Reverting to default value>/error/fao=2!/ansi=0
 ARCTLMAXHIGH	<The environment variable !AD = !UL is too high. Assuming the maximum acceptable value of !UL>/warning/fao=4!/ansi=0
 ARCTLMAXLOW	<The environment variable !AD = !UL is too low. Assuming the minimum acceptable value of !UL>/warning/fao=4!/ansi=0
-NONTPRESTART	<Database !AD; code: !AD; blk: 0x!16@XQ in glbl: ^!AD; blklvl: !UL, type: !UL, zpos: !AD>/info/fao=11!/ansi=0
+NONTPRESTART	<Database !AD; code: !AD; blk: 0x!16@XQ in glbl: ^!AD; blklvl: !UL, type: !UL, zpos: !AD, logtag: !AD>/info/fao=13!/ansi=0
 PBNPARMREQ	<A first parameter value !AD requires a second parameter specified containing !AD>/error/fao=4!/ansi=0
 PBNNOPARM	<First parameter !AD does not support a second parameter>/error/fao=2!/ansi=0
 PBNUNSUPSTRUCT	<$ZPEEK() does not support structure !AD>/error/fao=2!/ansi=0
@@ -1620,7 +1620,7 @@ MUREENCRYPTSTART	<Database !AD : MUPIP REORG ENCRYPT started by pid !UL at trans
 BUFFSIZETOOSMALL	<TCP !AD buffer size passed to !AD smaller than minimum size of !SL.>/warning/fao=5!/ansi=0
 ENCRYPTCONFLT	<MUPIP REORG -ENCRYPT and MUPIP EXTRACT -FORMAT=BIN cannot run concurrently - skipping !AD on region: !AD, file: !AD>/error/fao=6!/ansi=0
 JNLPOOLRECOVERY	<The size of the data written to the journal pool (!UL) does not match the size of the data in the journal files (!UL) at journal sequence number [0x!16@XQ] for the replication instance file !AZ. The journal pool has been recovered.>/error/fao=4!/ansi=0
-LOCKTIMINGINTP	<A LOCK at !AD within a TP transaction is waiting in a final TP retry, which may lead to a general response gap>/warning/fao=2!/ansi=0
+LOCKTIMINGINTP	<A LOCK at !AD within a TP transaction is waiting in a final TP retry, which may lead to a general response gap; TSTART at !AD>/warning/fao=4!/ansi=0
 PBNUNSUPTYPE	<$ZPEEK() does not support type !AD>/error/fao=2!/ansi=0
 DBFHEADLRU	<Database file !AD LRU pointer: 0x!16@XQ is outside of range: 0x!16@XQ to 0x!16@XQ or misaligned>/info/fao=5!/ansi=0
 JNLNOTALLOWED	<Did not enable journaling on !AD region !AD (!AD)>/warning/fao=6!/ansi=0
@@ -1736,7 +1736,7 @@ ARGTRUNC	<!AD argument number !UL truncated. Keep the size of total command line
 !
 ! If there are UNUSEDMSG* lines unused for more than one year and at least two non-patch releases, use them before adding new lines.
 !
-!  This file is processed by sr_port/msg.m which produces the output files merrors_ansi.h & merrors_ctl.c
+!  This file is processed by msgconvert.awk which produces the output files merrors_ansi.h & merrors_ctl.c
 !  which are used in the build process.  The format of the lines below is:
 !	MNEMONIC <error message text>/severity[+flag]/fao=###!/ansi=###/integ-id ! comment
 !  Where

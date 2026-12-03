@@ -26,6 +26,7 @@
 
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#include <openssl/x509v3.h>
 #include <openssl/bio.h>
 
 #include <libconfig.h>
@@ -122,6 +123,8 @@ STATICDEF	int		wbox_count_val = 0, wbox_test_count_val = 0, wbox_enable_val = 0,
 	}														\
 }
 
+#	define DO_ERR_CLEAR	ERR_clear_error();
+
 struct gtm_ssl_options
 {
 	const char	*opt_str;
@@ -130,6 +133,7 @@ struct gtm_ssl_options
 STATICDEF struct gtm_ssl_options gtm_ssl_verify_level_list[]=
 {
 	{ "CHECK", GTMTLS_OP_VERIFY_LEVEL_CHECK },
+	{ "HOST", GTMTLS_OP_VERIFY_LEVEL_HOSTNAME },
 	{NULL, 0}
 };
 STATICDEF struct gtm_ssl_options gtm_ssl_verify_mode_list[] =
@@ -1047,6 +1051,8 @@ int gtm_tls_add_config(gtm_tls_ctx_t *tls_ctx, const char *idstr, const char *co
 		return -1;
 	if (-1 == copy_tlsid_elem(&tmpcfg, cfg, tlsid, idstr, "verify-level", CONFIG_TYPE_STRING))
 		return -1;
+	if (-1 == copy_tlsid_elem(&tmpcfg, cfg, tlsid, idstr, "verify-server", CONFIG_TYPE_STRING))
+		return -1;
 	if (-1 == copy_tlsid_elem(&tmpcfg, cfg, tlsid, idstr, "session-id-hex", CONFIG_TYPE_STRING))
 		return -1;
 	if (-1 == copy_tlsid_elem(&tmpcfg, cfg, tlsid, idstr, "CAfile", CONFIG_TYPE_STRING))
@@ -1072,12 +1078,13 @@ gtm_tls_socket_t *gtm_tls_socket(gtm_tls_ctx_t *tls_ctx, gtm_tls_socket_t *prev_
 	char			cfg_path[MAX_CONFIG_LOOKUP_PATHLEN], input_env_name[PASSPHRASE_ENVNAME_MAX + 1], *env_name_ptr;
 	char			prompt[GTM_PASSPHRASE_MAX_ASCII + 1];
 	const char		*cert, *private_key, *format, *cipher_list, *options_string, *verify_mode_string;
-	const char		*verify_level_string, *session_id_hex, *CAfile = NULL;
+	const char		*verify_level_string, *session_id_hex, *CAfile = NULL, *verify_server = NULL;
 	unsigned char		session_id_string[SSL_MAX_SSL_SESSION_ID_LENGTH];
 	FILE			*fp;
 	SSL			*ssl;
 	SSL_CTX			*ctx;
 	EVP_PKEY		*evp_pkey = NULL;
+	X509_VERIFY_PARAM	*vparam;
 	config_t		*cfg;
 	config_setting_t	*cfg_setting;
 	gtmtls_passwd_list_t	*pwent_node;
@@ -1178,6 +1185,9 @@ gtm_tls_socket_t *gtm_tls_socket(gtm_tls_ctx_t *tls_ctx, gtm_tls_socket_t *prev_
 			verify_level_set = TRUE;
 		} else
 			verify_level_set = FALSE;
+		SNPRINTF(cfg_path, MAX_CONFIG_LOOKUP_PATHLEN, "tls.%s.verify-server", id);
+		if (CONFIG_FALSE == config_lookup_string(cfg, cfg_path, &verify_server))
+			verify_server = NULL;
 		SNPRINTF(cfg_path, MAX_CONFIG_LOOKUP_PATHLEN, "tls.%s.cipher-list", id);
 		if (CONFIG_TRUE == config_lookup_string(cfg, cfg_path, &cipher_list))
 		{
@@ -1238,6 +1248,36 @@ gtm_tls_socket_t *gtm_tls_socket(gtm_tls_ctx_t *tls_ctx, gtm_tls_socket_t *prev_
 		flags = (GTMTLS_OP_VERIFY_LEVEL_CMPLMNT & flags) | verify_level;
 	else
 		flags = (GTMTLS_OP_VERIFY_LEVEL_CMPLMNT & flags) | (GTMTLS_OP_VERIFY_LEVEL_MASK & tls_ctx->flags);
+	if (CLIENT_MODE(flags) && (SSL_VERIFY_PEER & verify_mode) && (GTMTLS_OP_VERIFY_LEVEL_HOSTNAME & flags))
+	{	/* 
+		* Chain verification alone does not bind the peer certificate to the host we intended to reach; without an
+		* RFC 6125 hostname check any certificate chaining to a trusted root (including the public roots loaded by
+		* SSL_CTX_set_default_verify_paths) would be accepted, allowing an on-path attacker to MITM the connection.
+		* Require the operator to state the expected peer hostname (or explicitly opt out with the empty string).
+		*/
+		if (NULL == verify_server)
+		{
+			gtm_tls_set_error(NULL, "TLS client with SSL_VERIFY_PEER requires verify-server for TLSID: %s"
+				" (set verify-server to the expected peer hostname, or to \"\" to disable the hostname check).",
+				('\0' != id[0]) ? id : "<none>");
+			SSL_free(ssl);
+			return NULL;
+		}
+		if ('\0' != verify_server[0])
+		{
+			vparam = SSL_get0_param(ssl);
+			X509_VERIFY_PARAM_set_hostflags(vparam, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+			if (1 != X509_VERIFY_PARAM_set1_host(vparam, verify_server, 0))
+			{
+				SET_AND_APPEND_OPENSSL_ERROR("Failed to set verify-server %s for TLSID: %s.", verify_server, id);
+				SSL_free(ssl);
+				return NULL;
+			}
+			/* Also send SNI so the server can present the matching certificate. */
+			SSL_set_tlsext_host_name(ssl, verify_server);
+		}
+		/* '\0' == verify_server[0] : explicit operator opt-out, retain pre-existing chain-only behavior. */
+	}
 	if (NULL == cipher_list)
 	{	/* no cipher-list in labelled section or no section */
 		if (0 != ((GTMTLS_OP_ABSENT_CIPHER | GTMTLS_OP_DEFAULT_CIPHER) & tls_ctx->flags))
@@ -1595,6 +1635,7 @@ int gtm_tls_connect(gtm_tls_socket_t *socket)
 			return ssl_error(socket, rv, X509_V_OK);
 		SSL_DPRINT(stderr, "gtm_tls_connect(2): references=%d\n", ((SSL_SESSION *)(socket->session))->references);
 	}
+	DO_ERR_CLEAR
 	if (0 < (rv = SSL_connect(socket->ssl)))
 	{
 		if (NULL != socket->session)
@@ -1613,6 +1654,7 @@ int gtm_tls_accept(gtm_tls_socket_t *socket)
 	long		verify_result;
 
 	assert(!CLIENT_MODE(socket->flags));
+	DO_ERR_CLEAR
 	rv = SSL_accept(socket->ssl);
 	verify_result = SSL_get_verify_result(socket->ssl);
 	if ((0 < rv) && (X509_V_OK == verify_result))
@@ -1685,6 +1727,7 @@ int gtm_tls_repeat_hand_shake(gtm_tls_socket_t *socket)
 
 	/* WARNING: one-shot attempt at handshake, caller needs to loop */
 	SSL_DPRINT(stderr, "gtm_tls_repeat_hand_shake: enter\n");
+	DO_ERR_CLEAR
 	rv = SSL_do_handshake(socket->ssl);
 	SSL_DPRINT(stderr, "gtm_tls_repeat_hand_shake: SSL_do_handshake: %d\n", rv);
 	verify_result = SSL_get_verify_result(socket->ssl);
@@ -1723,6 +1766,7 @@ int gtm_tls_renegotiate(gtm_tls_socket_t *socket)
 	}
 	do
 	{
+		DO_ERR_CLEAR
 		rv = SSL_do_handshake(socket->ssl);
 		verify_result = SSL_get_verify_result(socket->ssl);
 		if ((0 < rv) && (X509_V_OK == verify_result))
@@ -2100,6 +2144,7 @@ int gtm_tls_send(gtm_tls_socket_t *socket, char *buf, int send_len)
 	int		rv;
 	long		verify_result;
 
+	DO_ERR_CLEAR
 	if (0 < (rv = SSL_write(socket->ssl, buf, send_len)))
 	{
 		assert(SSL_ERROR_NONE == SSL_get_error(socket->ssl, rv));
@@ -2116,6 +2161,7 @@ int gtm_tls_recv(gtm_tls_socket_t * socket, char *buf, int recv_len)
 	int		rv;
 	long		verify_result;
 
+	DO_ERR_CLEAR
 	rv = SSL_read(socket->ssl, buf, recv_len);
 #ifdef DEBUG
 	/* Emulate an error condition in case of WBTEST_REPL_TLS_RECONN white box*/
@@ -2160,6 +2206,7 @@ void gtm_tls_socket_close(gtm_tls_socket_t *socket)
 	if (!(GTMTLS_OP_NOSHUTDOWN & socket->flags))
 	{
 		tls_errno = 0;
+		DO_ERR_CLEAR
 		SSL_shutdown(socket->ssl);
 	}
 	tls_errno = 0;

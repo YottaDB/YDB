@@ -187,7 +187,7 @@ void check_and_set_ztimeout(mval *inp_val)
 		     (TREF(dollar_ztimeout)).ztimeout_vector.str.len ? (TREF(dollar_ztimeout)).ztimeout_vector.str.addr : "NULL"));
 }
 
-void ztimeout_expired(void)
+void ztimeout_expired(TID tid, int4 len, void *data)
 {
 	DCL_THREADGBL_ACCESS;
 

@@ -1,6 +1,7 @@
 /****************************************************************
  *								*
- *	Copyright 2001, 2011 Fidelity Information Services, Inc	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
+ * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
@@ -13,7 +14,7 @@
 #include "semwt2long_handler.h"
 
 
-void semwt2long_handler(void)
+void semwt2long_handler(TID tid, int4 len, void *context)
 {
 
 	DCL_THREADGBL_ACCESS;

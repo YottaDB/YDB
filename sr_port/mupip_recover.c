@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2024 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -73,7 +73,7 @@ GBLREF	jnlpool_addrs_ptr_t	jnlpool;
 GBLREF	repl_conn_info_t	*this_side, *remote_side;
 GBLREF	int4			strm_index;
 #ifdef GTM_TRIGGER
-DEBUG_ONLY(GBLREF ch_ret_type	(*ch_at_trigger_init)();)
+DEBUG_ONLY(GBLREF ch_fptr_type	ch_at_trigger_init;)
 GBLREF	dollar_ecode_type	dollar_ecode;		/* structure containing $ECODE related information */
 #endif
 

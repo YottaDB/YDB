@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2023 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -161,7 +161,7 @@ error_def(ERR_LOGTOOLONG);
 error_def(ERR_SYSCALL);
 error_def(ERR_TEXT);
 
-void client_timer_handler(void)
+void client_timer_handler(TID tid, int4 len, void *data)
 {
 	client_timer_popped = TRUE;
 }

@@ -1,6 +1,7 @@
+#!/usr/local/bin/tcsh -f
 #################################################################
 #								#
-# Copyright (c) 2001-2024 Fidelity National Information		#
+# Copyright (c) 2001-2026 Fidelity National Information		#
 # Services, Inc. and/or its subsidiaries. All rights reserved.	#
 #								#
 #	This source code contains the intellectual property	#
@@ -372,37 +373,35 @@ unsetenv gtm_chset
 #  Generate the error message definition files and also ttt.c
 #
 #############################################################
+pushd $gtm_src
+set msgstatus = 0
+foreach msgfile ( *.msg )
+	rm -f ${msgfile:r}_ctl.c ${gtm_inc}/${msgfile:r}_ansi.h	# in case an old version is lying around
+	# Convert a VMS-style error message MSG input file to a file with information about the messages.
+	awk -v copyrightfile=$gtm_tools/copyright.txt -f $gtm_tools/msgconvert.awk $msgfile
+	if (0 != $status) then
+		echo "COMLIST-E-MSG : 'Running msgconvert.awk on $msgfile' failed" >> $errorlog
+		@ msgstatus++
+	endif
+	if ( ! -f ${msgfile:r}_ctl.c ) then
+		echo "COMLIST-E-MSG : msgconvert.awk failed to produce output file ${msgfile:r}_ctl.c" >> $errorlog
+		@ msgstatus++
+	endif
+	if ( -f ${msgfile:r}_ansi.h ) then
+		mv -f ${msgfile:r}_ansi.h $gtm_inc
+	endif
+end
+if ($msgstatus) then
+	error_and_exit "COMLIST-E-MSG : Error running msgconvert.awk"
+endif
+
 if ( -x $gtm_root/$gtm_curpro/pro/mumps ) then
-    set comlist_ZPARSE_error_count = 0
-    pushd $gtm_src
+    set msgstatus = 0
     # gtm_startup_chk requires gtm_dist setup
     set real_gtm_dist = "$gtm_dist"
     setenv gtm_dist "$gtm_root/$gtm_curpro/pro"
     set old_gtmroutines = "$gtmroutines"
     setenv gtmroutines "$gtm_obj($gtm_pct)"
-    set msgstatus = 0
-    foreach i ( *.msg )
-
-	set j = `basename $i .msg`
-	rm -f ${j}_ctl.c ${gtm_inc}${j}_ansi.h	# in case an old version is lying around
-
-	# MSG.m converts a VMS-style error message MSG input file to a
-	# file with information about the messages.
-	# On unix, the C source file includes the message texts.
-	$gtm_root/$gtm_curpro/pro/mumps -run msg $i
-	if (0 != $status) then
-		echo "COMLIST-E-MSG : 'mumps -run msg $i' failed" >> $errorlog
-		@ msgstatus++
-	endif
-	if ( ! -f ${j}_ctl.c ) then
-		echo "COMLIST-E-MSG : MSG.m failed to produce output file ${j}_ctl.c" >> $errorlog
-		@ msgstatus++
-	endif
-	if ( -f ${j}_ansi.h ) then
-		mv -f ${j}_ansi.h $gtm_inc
-	endif
-    end
-
     #  Generate ttt.c
     $shell -f $gtm_tools/gen_ttt.csh
     @ msgstatus = $msgstatus + $status
@@ -411,13 +410,13 @@ if ( -x $gtm_root/$gtm_curpro/pro/mumps ) then
     unset old_gtmroutines
     setenv gtm_dist "$real_gtm_dist"
     unset real_gtm_dist
-    popd
     if ($msgstatus) then
-    	error_and_exit "COMLIST-E-MSG : Error running msg.m or gen_ttt.csh"
+    	error_and_exit "COMLIST-E-TTT : Error running gen_ttt.csh"
     endif
 else
-    error_and_exit "COMLIST-E-NO_MUMPS : unable to regenerate merrors.c and ttt.c due to missing $gtm_curpro/pro/mumps"
+    error_and_exit "COMLIST-E-NO_MUMPS : unable to regenerate ttt.c due to missing $gtm_curpro/pro/mumps"
 endif
+popd
 
 #############################################################
 #
@@ -854,7 +853,6 @@ unset comlist_chmod_protect
 unset comlist_chmod_src
 unset comlist_liblist
 unset comlist_start_directory
-unset comlist_ZPARSE_error_count
 unset p1
 unset p2
 unset p3

@@ -85,7 +85,7 @@ void mu_rndwn_rlnkctl(void)
 	{
 		param_len = SIZEOF(objdir) - 1;
 		is_what = (TREF(parms_cnt) == 2 && !in_rundown);
-		if (!cli_get_str(is_what ? "WHAT": "R_OR_F_NAME", objdir, &param_len))
+		if (!cli_get_str(is_what ? "WHATDIR": "WHAT", objdir, &param_len))
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_MUPCLIERR);
 		objdir[param_len] = '\0';
 		dir.addr = objdir;

@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2018 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -16,10 +16,9 @@
 #include "gtmio.h"
 
 bool comp_gd_addr(gd_addr *gd_ptr, file_pointer *file_ptr);
-void fill_gd_addr_id(gd_addr *gd_ptr, file_pointer *file_ptr);
+int fill_gd_addr_id(gd_addr *gd_ptr, file_pointer *file_ptr);
 void close_gd_file(file_pointer *file_ptr);
 void file_read(file_pointer *file_ptr, int4 size, uchar_ptr_t buff, int4 pos);
 void dpzgbini(void);
 
 #endif
-

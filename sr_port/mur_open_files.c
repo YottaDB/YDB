@@ -77,7 +77,6 @@
 #include "anticipatory_freeze.h"
 #include "gtmrecv.h"
 #include "gtm_ipc.h"
-#include "eintr_wrappers.h"
 
 #define RELEASE_ACCESS_CONTROL(REGLIST)												\
 {																\
@@ -136,7 +135,7 @@ GBLREF	gd_addr			*gd_header;
 GBLREF	gd_region		*gv_cur_region;
 GBLREF	jnlpool_addrs_ptr_t	jnlpool;
 GBLREF	mur_opt_struct		mur_options;
-GBLREF 	mur_gbls_t		murgbl;
+GBLREF	mur_gbls_t		murgbl;
 GBLREF	reg_ctl_list		*mur_ctl;
 GBLREF	sgmnt_data		*cs_data;
 GBLREF	boolean_t		jnlpool_init_needed;
@@ -151,7 +150,6 @@ GBLREF	bool			only_usr_jnlpool_flush;
 #endif
 GBLREF	int			in_rlbk;
 GBLREF	boolean_t		repl_inst_rlbk_fd;
-GBLREF	boolean_t		gtmcrypt_initialized;
 
 error_def(ERR_CRITSEMFAIL);
 error_def(ERR_DBFILOPERR);
@@ -194,13 +192,6 @@ error_def(ERR_ORLBKREL);
 error_def(ERR_REPLPOOLINST);
 
 #define		STAR_QUOTE	"\"*\""
-#define		JNLDIR		"_jnldir"
-#define		JNLDIR_LEN	STR_LIT_LEN(JNLDIR)
-#define		DAT_NAME	"dat: \""
-#define		DAT_NAME_LEN	STR_LIT_LEN(DAT_NAME)
-#define		KEY_NAME	"key: \""
-#define		ENCRYPT_NAME	"/* Database encryption"
-#define		ENCRYPT_LEN	STR_LIT_LEN(ENCRYPT_NAME)
 
 /* Release all locks, in general follow the direction of mur_close_files. We do not reset fields
  * more than the required, and also do not remove shm etc, because we know we are goign to retry
@@ -215,12 +206,12 @@ void release_all_locks(unix_db_info *udi, gtmsource_local_ptr_t gtmsourcelocal_p
 	global_latch_t		*latch;
 	repl_inst_hdr		repl_instance;
 	int4			status;
-	int	 		save_errno;
+	int			save_errno;
 	reg_ctl_list		*rctl, *rctl_top;
 	sgmnt_addrs		*csa;
-        onln_rlbk_reg_list      *rl;
+	onln_rlbk_reg_list	*rl;
 
-        for (rl = rl_last; rl; rl = rl->fPtr)
+	for (rl = rl_last; rl; rl = rl->fPtr)
 		if((FILE_INFO(rl->reg)->grabbed_access_sem) && (rl->rctl->standalone)) /* If we didn't already release it */
 			RELEASE_ACCESS_CONTROL(rl); /* reset udi->grabbed_access_sem to FALSE */
 	/* Release all the source server latches, from mur_close_files */
@@ -281,117 +272,19 @@ void release_all_locks(unix_db_info *udi, gtmsource_local_ptr_t gtmsourcelocal_p
 		assert(FALSE);
 }
 
-void override_jnl_tls_file(void)
-{
-	FILE		*fp, *fp_new;
-	char		*config_env, *fgets_rc, *keys_found, *last_slash;
-	char		errstr[GTM_PATH_MAX], gtmcrypt_config[GTM_PATH_MAX], line[MAX_LINE], line_new[MAX_LINE];
-	unsigned int	last_slash_len;
-	boolean_t	errored_out = FALSE, start_override = FALSE;
-	int		save_errno;
-	size_t		ret_size;
-
-	if (!gtmcrypt_initialized)
-		return;
-	memcpy(gtmcrypt_config, mur_options.jnldir->buff, mur_options.jnldir->len);
-	gtmcrypt_config[mur_options.jnldir->len] = '/';
-	config_env = getenv("gtmcrypt_config");
-	if (NULL == config_env)
-	{	/* no environment variable to define encryption */
-		gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_SYSCALL, 5, RTS_ERROR_LITERAL("getenv()"), CALLFROM, errno);
-		send_msg_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_SYSCALL, 5, RTS_ERROR_LITERAL("getenv()"), CALLFROM, errno);
-		return;
-	}
-	for (last_slash = config_env + strlen(config_env) - 1; last_slash > config_env ; --last_slash)
-	{
-		if ('/' == *last_slash)
-			break;
-		/* if no '/' was found, the entire string is a filename */
-	}
-	last_slash_len = config_env + strlen(config_env) - last_slash;
-	memcpy(gtmcrypt_config + mur_options.jnldir->len + 1, last_slash, last_slash_len);
-	gtmcrypt_config[mur_options.jnldir->len + last_slash_len + 1] = '\0';
-	Fopen(fp, gtmcrypt_config, "r");
-	if (NULL == fp)
-	{	/* Log, and try to finish JNLDIR without TLS handling */
-		save_errno = errno;
-		SNPRINTF(errstr, SIZEOF(errstr), "fopen() : %s", gtmcrypt_config);
-		send_msg_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_SYSCALL, 5, LEN_AND_STR(errstr), CALLFROM, save_errno);
-		return;
-	}
-	memcpy(gtmcrypt_config + mur_options.jnldir->len + last_slash_len + 1, JNLDIR, JNLDIR_LEN);
-	gtmcrypt_config[mur_options.jnldir->len + last_slash_len + JNLDIR_LEN + 1] = '\0';
-	Fopen(fp_new, gtmcrypt_config, "w");
-	if (NULL == fp_new)
-	{	/* Log, and try to finish JNLDIR without TLS handling */
-		save_errno = errno;
-		SNPRINTF(errstr, SIZEOF(errstr), "fopen() : %s", gtmcrypt_config);
-		send_msg_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_SYSCALL, 5, LEN_AND_STR(errstr), CALLFROM, save_errno);
-		return;
-	}
-	while (TRUE)
-	{
-		FGETS_FILE(line, SIZEOF(line), fp, fgets_rc);
-		if (NULL == fgets_rc)
-		{
-			if (feof(fp))
-				break;
-			else if (ferror(fp))
-			{
-				save_errno = errno;
-				send_msg_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_SYSCALL, 5,
-						RTS_ERROR_LITERAL("fgets()"), CALLFROM, save_errno);
-				return;
-			}
-		} else if ((TRUE == start_override) || (0 == memcmp(line, ENCRYPT_NAME, ENCRYPT_LEN)))
-		{
-			start_override = TRUE;
-			keys_found = strstr(line, DAT_NAME);
-			if (NULL == keys_found)
-				keys_found = strstr(line, KEY_NAME);
-			if (NULL != keys_found)
-			{
-				keys_found += DAT_NAME_LEN;
-				memcpy(line_new, line, keys_found - line);
-				memcpy(line_new + (keys_found - line), mur_options.jnldir->buff, mur_options.jnldir->len);
-				for (last_slash = line + strlen(line) - 1; last_slash >= line ; --last_slash)
-				{
-					if ('/' == *last_slash)
-						break;
-				}
-				assert(last_slash >= line);
-				last_slash_len = line + strlen(line) - last_slash;
-				memcpy(line_new + (keys_found - line) + mur_options.jnldir->len, last_slash, last_slash_len);
-				GTM_FWRITE(line_new, 1, (keys_found - line) + mur_options.jnldir->len + last_slash_len,
-												fp_new, ret_size, errored_out);
-				memset(line_new, 0, SIZEOF(line_new));
-			} else
-				GTM_FWRITE(line, 1, strlen(line), fp_new, ret_size, errored_out);
-		} else
-			GTM_FWRITE(line, 1, strlen(line), fp_new, ret_size, errored_out);
-	}
-	FCLOSE(fp, save_errno);
-	assert(!save_errno);
-	FCLOSE(fp_new, save_errno);
-	assert(!save_errno);
-	if (0 != setenv("gtmcrypt_config", gtmcrypt_config, TRUE))
-		send_msg_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_SYSCALL, 5, RTS_ERROR_LITERAL("setenv()"), CALLFROM, errno);
-	return;
-}
-
 int4 mur_open_files(boolean_t retry)
 {
 	boolean_t			interrupted_rollback;
-	int                             jnl_total, jnlno, regno, max_reg_total, errcode;
+	int				jnl_total, jnlno, regno, max_reg_total, errcode;
 	unsigned int			full_len;
 	unsigned char			*ptr_fname = NULL;
 	static unsigned short		jnl_file_list_len; /* cli_get_str requires a short */
 	static char			jnl_file_list[MAX_LINE];
 	char				*cptr, *cptr_last, *ctop;
-	jnl_ctl_list                    *jctl, *temp_jctl;
+	jnl_ctl_list			*jctl, *temp_jctl;
 	reg_ctl_list			*rctl, *rctl_top, tmp_rctl;
 	gld_dbname_list			*gld_db_files, *curr;
-	boolean_t                       star_specified, outofsync;
+	boolean_t			star_specified, outofsync;
 	redirect_list			*rl_ptr;
 	replpool_identifier		replpool_id;
 	sgmnt_data_ptr_t		csd;
@@ -561,7 +454,7 @@ int4 mur_open_files(boolean_t retry)
 					if (!STANDALONE(rctl->gd))	/* STANDALONE macro calls mu_rndwn_file() */
 					{
 						gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(4) ERR_MUSTANDALONE, 2,
-							       DB_LEN_STR(rctl->gd));
+								DB_LEN_STR(rctl->gd));
 						return FALSE;
 					}
 					rctl->standalone = TRUE;
@@ -576,7 +469,7 @@ int4 mur_open_files(boolean_t retry)
 					if (!cs_data->fully_upgraded && (BLK_ID_32_VER > cs_data->desired_db_format))
 					{
 						gtm_putmsg_csa(CSA_ARG(cs_addrs) VARLSTCNT(6) ERR_ORLBKDBUPGRDREQ, 4,
-							       REG_LEN_STR(gv_cur_region), DB_LEN_STR(gv_cur_region));
+								REG_LEN_STR(gv_cur_region), DB_LEN_STR(gv_cur_region));
 						return FALSE;
 					}
 					/* else TODO: online_specified && V7m version - this should not be a problem */
@@ -593,7 +486,7 @@ int4 mur_open_files(boolean_t retry)
 					if (rctl->gd->read_only)
 					{	/* recover/rollback cannot proceed if the process has read-only permissions */
 						gtm_putmsg_csa(CSA_ARG(cs_addrs) VARLSTCNT(4) ERR_DBRDONLY, 2,
-							       DB_LEN_STR(rctl->gd));
+								DB_LEN_STR(rctl->gd));
 						return FALSE;
 					}
 				}
@@ -614,7 +507,7 @@ int4 mur_open_files(boolean_t retry)
 			send_msg_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_ORLBKSTART, 4,
 			     LEN_AND_STR(jnlpool->repl_inst_filehdr->inst_info.this_instname), LEN_AND_STR(udi->fn));
 			gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_ORLBKSTART, 4,
-			       LEN_AND_STR(jnlpool->repl_inst_filehdr->inst_info.this_instname), LEN_AND_STR(udi->fn));
+				LEN_AND_STR(jnlpool->repl_inst_filehdr->inst_info.this_instname), LEN_AND_STR(udi->fn));
 		} else
 		{
 			send_msg_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_ORLBKRESTART, 4,
@@ -700,7 +593,7 @@ int4 mur_open_files(boolean_t retry)
 			send_msg_csa(CSA_ARG(REG2CSA(save_rl->reg)) VARLSTCNT(8) ERR_ORLBKFRZPROG, 6, CTIME_BEFORE_NL, time_str,
 				     REG_LEN_STR(save_rl->reg), DB_LEN_STR(save_rl->reg));
 			gtm_putmsg_csa(CSA_ARG(REG2CSA(save_rl->reg)) VARLSTCNT(8) ERR_ORLBKFRZPROG, 6, CTIME_BEFORE_NL, time_str,
-				       REG_LEN_STR(save_rl->reg), DB_LEN_STR(save_rl->reg));
+					REG_LEN_STR(save_rl->reg), DB_LEN_STR(save_rl->reg));
 			while (FROZEN(tmpcsd))
 			{
 				if (MAXHARDCRITS < llcnt)
@@ -720,9 +613,9 @@ int4 mur_open_files(boolean_t retry)
 			}
 			GET_CUR_TIME(time_str);
 			send_msg_csa(CSA_ARG(REG2CSA(save_rl->reg)) VARLSTCNT(8) ERR_ORLBKFRZOVER, 6, CTIME_BEFORE_NL, time_str,
-				     REG_LEN_STR(save_rl->reg), DB_LEN_STR(save_rl->reg));
+					REG_LEN_STR(save_rl->reg), DB_LEN_STR(save_rl->reg));
 			gtm_putmsg_csa(CSA_ARG(REG2CSA(save_rl->reg)) VARLSTCNT(8) ERR_ORLBKFRZOVER, 6, CTIME_BEFORE_NL, time_str,
-				       REG_LEN_STR(save_rl->reg), DB_LEN_STR(save_rl->reg));
+					REG_LEN_STR(save_rl->reg), DB_LEN_STR(save_rl->reg));
 			if (locks_released) /* All locks were released , restart */
 				return -1;
 		}
@@ -816,7 +709,7 @@ int4 mur_open_files(boolean_t retry)
 #			endif
 			if (cs_data->kill_in_prog)
 				gtm_putmsg_csa(CSA_ARG(cs_addrs) VARLSTCNT(6) ERR_MUKILLIP, 4, DB_LEN_STR(reg),
-					       LEN_AND_LIT("ONLINE ROLLBACK"));
+						LEN_AND_LIT("ONLINE ROLLBACK"));
 			/* Set inhibit_kills to ZERO because t_end and tp_tend have logic to restart if inhibit_kills is
 			 * NON-ZERO and we don't want online rollback to restart. We can do this because we hold crit at
 			 * this point and anybody else that wants to inhibit kills needs crit.
@@ -854,7 +747,7 @@ int4 mur_open_files(boolean_t retry)
 					if (mur_options.forward)
 					{	/* error out. need fresh backup of database for forward recovery */
 						gtm_putmsg_csa(CSA_ARG(csa) VARLSTCNT(4) ERR_MUPJNLINTERRUPT, 2,
-							       DB_LEN_STR(rctl->gd));
+								DB_LEN_STR(rctl->gd));
 						ENABLE_INTERRUPTS(INTRPT_IN_MUR_OPEN_FILES, prev_intrpt_state);
 						return FALSE;
 					}
@@ -881,7 +774,7 @@ int4 mur_open_files(boolean_t retry)
 						if (interrupted_rollback)
 						{
 							gtm_putmsg_csa(CSA_ARG(csa) VARLSTCNT(4) ERR_ROLLBKINTERRUPT, 2,
-								       DB_LEN_STR(rctl->gd));
+									DB_LEN_STR(rctl->gd));
 							ENABLE_INTERRUPTS(INTRPT_IN_MUR_OPEN_FILES, prev_intrpt_state);
 							return FALSE;
 						}
@@ -904,7 +797,7 @@ int4 mur_open_files(boolean_t retry)
 							if (!star_specified)
 							{
 								gtm_putmsg_csa(CSA_ARG(csa) VARLSTCNT(4) ERR_JNLSTATEOFF, 2,
-									       DB_LEN_STR(rctl->gd));
+										DB_LEN_STR(rctl->gd));
 								return FALSE;
 							}
 							continue;
@@ -920,7 +813,7 @@ int4 mur_open_files(boolean_t retry)
 							if (REPL_ALLOWED(csd) || JNL_ENABLED(csd))
 							{
 								gtm_putmsg_csa(CSA_ARG(csa) VARLSTCNT(4) ERR_REPLSTATEOFF, 2,
-									       DB_LEN_STR(rctl->gd));
+										DB_LEN_STR(rctl->gd));
 								return FALSE;
 							}
 							continue;
@@ -959,11 +852,11 @@ int4 mur_open_files(boolean_t retry)
 						if (REG_ALREADY_FROZEN == reg_frz_status)
 						{
 							gtm_putmsg_csa(CSA_ARG(csa) VARLSTCNT(4) ERR_DBFRZRESETFL, 2,
-								       DB_LEN_STR(rctl->gd));
+									DB_LEN_STR(rctl->gd));
 							return FALSE;
 						}
 						gtm_putmsg_csa(CSA_ARG(csa) VARLSTCNT(4) ERR_DBFRZRESETSUC, 2,
-							       DB_LEN_STR(rctl->gd));
+								DB_LEN_STR(rctl->gd));
 					}
 					/* save current jnl/repl state before changing in case recovery is interrupted */
 					csd->intrpt_recov_jnl_state = csd->jnl_state;
@@ -1024,8 +917,6 @@ int4 mur_open_files(boolean_t retry)
 				if (mur_options.jnldir)
 				{
 					OVERRIDE_JNL_PATH(jctl, csd->jnl_file_name, csd->jnl_file_len, mur_options.jnldir);
-					if (rctl == mur_ctl)
-						override_jnl_tls_file();
 				} else
 				{
 					jctl->jnl_fn_len = csd->jnl_file_len;
@@ -1042,8 +933,8 @@ int4 mur_open_files(boolean_t retry)
 				if (SS_NORMAL != (jctl->status = mur_fread_eof(jctl, rctl)))
 				{
 					gtm_putmsg_csa(CSA_ARG(rctl->csa) VARLSTCNT(9) ERR_JNLBADRECFMT, 3, jctl->jnl_fn_len,
-						       jctl->jnl_fn, jctl->rec_offset, ERR_TEXT, 2,
-						       LEN_AND_LIT("mur_fread_eof failed"));
+							jctl->jnl_fn, jctl->rec_offset, ERR_TEXT, 2,
+							LEN_AND_LIT("mur_fread_eof failed"));
 					return FALSE;
 				}
 				udi = FILE_INFO(rctl->gd);
@@ -1062,22 +953,22 @@ int4 mur_open_files(boolean_t retry)
 				if (mur_options.verbose)
 				{
 					gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_MUINFOSTR, 4,
-						       LEN_AND_LIT("Module : mur_open_files"),
-						       LEN_AND_LIT("Post mur_fread_eof details"));
+							LEN_AND_LIT("Module : mur_open_files"),
+							LEN_AND_LIT("Post mur_fread_eof details"));
 					gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_MUINFOSTR, 4, LEN_AND_LIT("    Journal file"),
 							JNL_LEN_STR(rctl->csd));
 					gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_MUINFOUINT4, 4,
-						       LEN_AND_LIT("    Last valid record offset"),
-						       jctl->lvrec_off, jctl->lvrec_off);
+							LEN_AND_LIT("    Last valid record offset"),
+							jctl->lvrec_off, jctl->lvrec_off);
 					gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_MUINFOUINT4, 4,
-						       LEN_AND_LIT("    Last valid record time"), jctl->lvrec_time,
-						       jctl->lvrec_time);
+							LEN_AND_LIT("    Last valid record time"), jctl->lvrec_time,
+							jctl->lvrec_time);
 					verbose_ptr = jctl->tail_analysis ? "TRUE" : "FALSE";
 					gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_MUINFOSTR, 4,
-						       LEN_AND_LIT("      Tail analysis done"), LEN_AND_STR(verbose_ptr));
+							LEN_AND_LIT("      Tail analysis done"), LEN_AND_STR(verbose_ptr));
 					verbose_ptr = jctl->properly_closed ? "TRUE" : "FALSE";
 					gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_MUINFOSTR, 4,
-						       LEN_AND_LIT("      Properly closed"), LEN_AND_STR(verbose_ptr));
+							LEN_AND_LIT("      Properly closed"), LEN_AND_STR(verbose_ptr));
 				}
 				if (!is_file_identical((char *)jctl->jfh->data_file_name, (char *)rctl->gd->dyn.addr->fname))
 				{
@@ -1117,13 +1008,11 @@ int4 mur_open_files(boolean_t retry)
 			if (mur_options.jnldir)
 			{
 				COPY_JNL_PATH(jctl, cptr, cptr_last, mur_options.jnldir);
-				if (0 == jnlno)
-					override_jnl_tls_file();
 			} else if (!get_full_path(cptr_last, (unsigned int)(cptr - cptr_last),
 						(char *)jctl->jnl_fn, &jctl->jnl_fn_len, MAX_FN_LEN, &jctl->status2))
 			{
 				gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(5) ERR_FILEPARSE, 2, cptr - cptr_last, cptr_last,
-					       jctl->status2);
+						jctl->status2);
 				return FALSE;
 			}
 			cptr++;	/* skip separator */
@@ -1174,22 +1063,22 @@ int4 mur_open_files(boolean_t retry)
 						if (is_gdid_identical(&jctl->fid, &temp_jctl->fid))
 						{
 							gtm_putmsg_csa(CSA_ARG(JCTL2CSA(jctl)) VARLSTCNT(6) ERR_JNLFILEDUP, 4,
-								       jctl->jnl_fn_len, jctl->jnl_fn, temp_jctl->jnl_fn_len,
-								       temp_jctl->jnl_fn);
+									jctl->jnl_fn_len, jctl->jnl_fn, temp_jctl->jnl_fn_len,
+									temp_jctl->jnl_fn);
 							return FALSE;
 						}
 					}
 				} else
 				{
 					gtm_putmsg_csa(CSA_ARG(JCTL2CSA(jctl)) VARLSTCNT(11) ERR_JNLFILEOPNERR, 2, jctl->jnl_fn_len,
-						       jctl->jnl_fn, ERR_SYSCALL, 5, LEN_AND_LIT("fstat"), CALLFROM, save_errno);
+							jctl->jnl_fn, ERR_SYSCALL, 5, LEN_AND_LIT("fstat"), CALLFROM, save_errno);
 					return FALSE;
 				}
 			}
 			if (SS_NORMAL != (jctl->status = mur_fread_eof(jctl, rctl)))
 			{
 				gtm_putmsg_csa(CSA_ARG(JCTL2CSA(jctl)) VARLSTCNT(5) ERR_JNLBADRECFMT, 3, jctl->jnl_fn_len,
-					       jctl->jnl_fn, jctl->rec_offset);
+						jctl->jnl_fn, jctl->rec_offset);
 				return FALSE;
 			}
 			/* Now, we have found the region for this jctl */
@@ -1200,7 +1089,7 @@ int4 mur_open_files(boolean_t retry)
 				if (mur_options.update && !is_file_identical((char *)csd->jnl_file_name, (char *)jctl->jnl_fn))
 				{
 					gtm_putmsg_csa(CSA_ARG(JCTL2CSA(jctl)) VARLSTCNT(8) ERR_JNLNMBKNOTPRCD, 6, jctl->jnl_fn_len,
-						       jctl->jnl_fn, JNL_LEN_STR(csd), DB_LEN_STR(rctl->gd));
+							jctl->jnl_fn, JNL_LEN_STR(csd), DB_LEN_STR(rctl->gd));
 					return FALSE;
 				}
 			} else
@@ -1236,7 +1125,7 @@ int4 mur_open_files(boolean_t retry)
 							jctl->next_gen->prev_gen = temp_jctl;
 						jctl->next_gen = temp_jctl;
 					}
-			       }
+				}
 			}   /* mur_options.forward */
 		} /* for jnlno */
 	}
@@ -1298,13 +1187,13 @@ int4 mur_open_files(boolean_t retry)
 					{
 						if (jctl->jfh->bov_tn > csd->trans_hist.curr_tn)
 							gtm_putmsg_csa(CSA_ARG(JCTL2CSA(jctl)) VARLSTCNT(11) ERR_JNLDBTNNOMATCH, 9,
-							       jctl->jnl_fn_len, jctl->jnl_fn, LEN_AND_LIT("beginning"),
-							       &jctl->jfh->bov_tn, DB_LEN_STR(rctl->gd), &csd->trans_hist.curr_tn,
-							       &csd->jnl_eovtn);
+								jctl->jnl_fn_len, jctl->jnl_fn, LEN_AND_LIT("beginning"),
+								&jctl->jfh->bov_tn, DB_LEN_STR(rctl->gd), &csd->trans_hist.curr_tn,
+								&csd->jnl_eovtn);
 						else
 							gtm_putmsg_csa(CSA_ARG(JCTL2CSA(jctl)) VARLSTCNT(8) ERR_JNLDBSEQNOMATCH, 6,
-							       jctl->jnl_fn_len, jctl->jnl_fn,
-							       &jctl->jfh->start_seqno, DB_LEN_STR(rctl->gd), &csd->reg_seqno);
+								jctl->jnl_fn_len, jctl->jnl_fn,
+								&jctl->jfh->start_seqno, DB_LEN_STR(rctl->gd), &csd->reg_seqno);
 						gtm_putmsg_csa(CSA_ARG(JCTL2CSA(jctl)) VARLSTCNT(4) ERR_NOPREVLINK, 2,
 								jctl->jnl_fn_len, jctl->jnl_fn);
 						return FALSE;
@@ -1333,16 +1222,16 @@ int4 mur_open_files(boolean_t retry)
 					if (jctl->jfh->bov_tn != csd->trans_hist.curr_tn)
 					{
 						gtm_putmsg_csa(CSA_ARG(JCTL2CSA(jctl)) VARLSTCNT(11) ERR_JNLDBTNNOMATCH, 9,
-							       jctl->jnl_fn_len, jctl->jnl_fn, LEN_AND_LIT("beginning"),
-							       &jctl->jfh->bov_tn, DB_LEN_STR(rctl->gd),
-							       &csd->trans_hist.curr_tn, &csd->jnl_eovtn);
+								jctl->jnl_fn_len, jctl->jnl_fn, LEN_AND_LIT("beginning"),
+								&jctl->jfh->bov_tn, DB_LEN_STR(rctl->gd),
+								&csd->trans_hist.curr_tn, &csd->jnl_eovtn);
 						return FALSE;
 					}
 					if (mur_options.rollback && (jctl->jfh->start_seqno > csd->reg_seqno))
 					{
 						gtm_putmsg_csa(CSA_ARG(JCTL2CSA(jctl)) VARLSTCNT(8) ERR_JNLDBSEQNOMATCH, 6,
-							       jctl->jnl_fn_len, jctl->jnl_fn,
-							       &jctl->jfh->start_seqno, DB_LEN_STR(rctl->gd), &csd->reg_seqno);
+								jctl->jnl_fn_len, jctl->jnl_fn,
+								&jctl->jfh->start_seqno, DB_LEN_STR(rctl->gd), &csd->reg_seqno);
 						return FALSE;
 					}
 				}
@@ -1356,15 +1245,15 @@ int4 mur_open_files(boolean_t retry)
 					 * proceeds if inequality (csd->jnl_eovtn <= jfh->eov_tn <= csd->curr_tn) is TRUE.
 					 * So if,
 					 * i)   backward recovery is interrupted at any time except at turn around point just after
-					 *      database header is synched OR
+					 *	database header is synched OR
 					 *ii)   database is crashed but journaling is behind database i.e.
 					 *	jfh->eov_tn < csd->trans_hist.curr_tn
 					 *	outofsync is set to TRUE.
-                                         * backward recovery does not proceed if,
+					 * backward recovery does not proceed if,
 					 *  i)  database is crashed and journaling is ahead of database
 					 * ii)  database is cleanly terminated and outofsync is FALSE
 					 *iii)  outofsync is TRUE but above mentioned inequality is FALSE and
-					 *      interruption or crash did not occur while processing turn around point
+					 *	interruption or crash did not occur while processing turn around point
 					 */
 					outofsync = (recov_interrupted ||
 					  	     (jctl->jfh->crash && (jctl->jfh->eov_tn < csd->trans_hist.curr_tn)));
@@ -1374,9 +1263,9 @@ int4 mur_open_files(boolean_t retry)
 						  && (csd->jnl_eovtn > jctl->jfh->eov_tn)))
 					{
 						gtm_putmsg_csa(CSA_ARG(JCTL2CSA(jctl)) VARLSTCNT(11) ERR_JNLDBTNNOMATCH, 9,
-							       jctl->jnl_fn_len, jctl->jnl_fn, LEN_AND_LIT("end"),
-							       &jctl->jfh->eov_tn, DB_LEN_STR(rctl->gd), &csd->trans_hist.curr_tn,
-							       &csd->jnl_eovtn);
+								jctl->jnl_fn_len, jctl->jnl_fn, LEN_AND_LIT("end"),
+								&jctl->jfh->eov_tn, DB_LEN_STR(rctl->gd), &csd->trans_hist.curr_tn,
+								&csd->jnl_eovtn);
 						return FALSE;
 					}
 				}
@@ -1396,13 +1285,13 @@ int4 mur_open_files(boolean_t retry)
 			if (!mur_options.notncheck && (jctl->next_gen->jfh->bov_tn != jctl->jfh->eov_tn))
 			{
 				gtm_putmsg_csa(CSA_ARG(JCTL2CSA(jctl)) VARLSTCNT(8) ERR_JNLTNOUTOFSEQ, 6,
-					       &jctl->jfh->eov_tn, jctl->jnl_fn_len, jctl->jnl_fn,
-					       &jctl->next_gen->jfh->bov_tn, jctl->next_gen->jnl_fn_len, jctl->next_gen->jnl_fn);
+						&jctl->jfh->eov_tn, jctl->jnl_fn_len, jctl->jnl_fn,
+						&jctl->next_gen->jfh->bov_tn, jctl->next_gen->jnl_fn_len, jctl->next_gen->jnl_fn);
 				return FALSE;
 			}
 			jctl = jctl->next_gen;
 		}
-		rctl->jctl = jctl;      /* latest in linked list */
+		rctl->jctl = jctl;	/* latest in linked list */
 	} /* end for */
 	return TRUE;
 }

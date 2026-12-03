@@ -270,7 +270,7 @@ void op_zrupdate(int argcnt, ...)
 			 *  3. If there is no file and no entry for it in the relinkctl file, do nothing (info error removed by
 			 *     request).
 			 */
-			COMPUTE_RELINKCTL_HASH(&rtnname, hash, linkctl->hdr->relinkctl_hash_buckets);
+			COMPUTE_RELINKCTL_HASH(&rtnname, hash, linkctl->hash_buckets);
 			rec = relinkctl_find_record(linkctl, &rtnname, hash, &prev_hash_index);
 			if ((NULL == rec) && noresult)
 				return;

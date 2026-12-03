@@ -140,8 +140,6 @@ error_def(ERR_ZCUSRRTN);
 error_def(ERR_ZCVECTORINDX);
 error_def(ERR_XCRETNULLREF);
 
-#define EXCALLSTR "CALL OUT"
-
 STATICDEF int		call_table_initialized = 0;
 /* The following are one-letter mnemonics for Java argument types (capital letters to denote output direction):
  * 						boolean	int	long	float	double	String	byte[] */
@@ -546,14 +544,13 @@ STATICFNDEF int extarg_getsize(void *src, enum gtm_types typ, mval *dst, struct 
 void op_fgnjavacal(mval *dst, mval *package, mval *extref, gtm_uint8 mask, int4 argcnt, int4 entry_argcnt,
 	struct extcall_package_list *package_ptr, struct extcall_entry_list *entry_ptr, va_list var)
 {
-	ABS_TIME	b_time;
-	boolean_t	no_acid_tp_behavior, error_in_xc = FALSE, safe;
+	boolean_t	non_acid_tp_behavior, error_in_xc = FALSE, safe;
 	char		*free_string_pointer, *free_string_pointer_start, jtype_char;
 	char		str_buffer[MAX_NAME_LENGTH], *tmp_buff_ptr, *jni_err_buf;
 	char		*types_descr_ptr, *types_descr_dptr, *xtrnl_table_name;
 	gparam_list	*param_list;
 	gtm_long_t	*free_space_pointer;
-	int		grace, i, j, save_mumps_status;
+	int		i, j, save_mumps_status;
 	int4 		n, space_n, call_buff_size;
 	gtm_uint8	m1, m2;
 	INTPTR_T	status;
@@ -578,8 +575,11 @@ void op_fgnjavacal(mval *dst, mval *package, mval *extref, gtm_uint8 mask, int4 
 	 */
 	if( (argcnt + 2) > (32 + 2))
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZCMAXPARAM);
+	non_acid_tp_behavior = !entry_ptr->ext_call_behaviors[ACIDTP];
+	TPTIMEOUT_CHECK_EXPIRY;
+	if (non_acid_tp_behavior)	/* potential error so do this earlier than we'd like to avoid leaking the upcoming malloc */
+		TPNOTACID_CHECK(EXCALLSTR);
 	VAR_COPY(var_copy, var);
-
 	/* Compute size of parameter block */
 	n = entry_ptr->parmblk_size + (3 * SIZEOF(void *));	/* This is enough for the parameters and the fixed length entries */
 	mask >>= 2;						/* Bypass the class and method arguments. */
@@ -809,41 +809,34 @@ void op_fgnjavacal(mval *dst, mval *package, mval *extref, gtm_uint8 mask, int4 
 	va_end(var_copy);
 	param_list->n = argcnt + 3;		/* Take care of the three implicit parameters. */
 	safe = 0 != entry_ptr->ext_call_behaviors[SIGSAFE];
-	no_acid_tp_behavior = !entry_ptr->ext_call_behaviors[ACIDTP];
 	DBGEXCAL((stderr, "Entry: %s, Calls: %s, ACIDTP: %d, Safe: %d\n", entry_ptr->entry_name.addr, entry_ptr->call_name.addr,
-		no_acid_tp_behavior, safe));
+		non_acid_tp_behavior, safe));
 	VERIFY_STORAGE_CHAINS;
-	if (no_acid_tp_behavior)
-		TPNOTACID_CHECK(EXCALLSTR);
 	if (entry_ptr->ext_call_behaviors[TERMIO] && (tt == io_std_device.in->type))
 		iott_resetterm(io_std_device.in);
 	save_mumps_status = mumps_status; 			/* Save mumps_status as callin from external call may change it. */
-	if (dollar_tlevel)
-		sys_get_curr_time(&b_time);				/* time starting the external call */
-	assert(INTRPT_OK_TO_INTERRUPT == intrpt_ok_state);		/* Expected for DEFERRED_EXIT_HANDLING_CHECK below */
-	grace = TREF(tptimeout_grace_periods);
+	assert(INTRPT_OK_TO_INTERRUPT == intrpt_ok_state);	/* believed wholesome, but possibly not necessary */
 	TREF(in_ext_call) = TRUE;
 	status = callg((callgfnptr)entry_ptr->fcn, param_list);
 	TREF(in_ext_call) = FALSE;
 	if (entry_ptr->ext_call_behaviors[TERMIO] && (tt == io_std_device.in->type))
 		iott_setterm(io_std_device.in);
-	if (no_acid_tp_behavior)					/* ACIDTP promises minimal exposure, so risk it */
-		TPTIMEOUT_POST_CALLG(safe, b_time, grace);		/* deal with potential signal disruption primarily in TP */
 	verify_buffer((char *)param_list, n, entry_ptr->entry_name.addr);
+	jni_err_buf = *(char **)((char *)param_list->arg[0] + sizeof(char *));
+	error_in_xc = ((char)0xFF == *(char *)param_list->arg[0]);
+	free(types_descr_ptr);
+	TPTIMEOUT_CHECK_EXPIRY;
 	mumps_status = save_mumps_status;
 	/* The first byte of the type description argument gets set to 0xFF in case error happened in JNI glue code,
 	 * so check for that and act accordingly.
 	 */
-	if ((char)0xFF == *(char *)param_list->arg[0])
+	if (error_in_xc)
 	{
-		error_in_xc = TRUE;
-		jni_err_buf = *(char **)((char *)param_list->arg[0] + SIZEOF(char *));
 		if (NULL != jni_err_buf)
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(4) ERR_JNI, 2, LEN_AND_STR(jni_err_buf));
 		else
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZCSTATUSRET);
 	}
-	free(types_descr_ptr);
 	/* Exit from the residual call-in environment(SFF_CI and base frames) which might still exist on M stack when the externally
 	 * called function in turn called into an M routine.
 	 */
@@ -920,11 +913,10 @@ void op_fgnjavacal(mval *dst, mval *package, mval *extref, gtm_uint8 mask, int4 
 
 void op_fnfgncal(uint4 n_mvals, mval *dst, mval *package, mval *extref, uint4 maskhi, uint4 masklo, int4 argcnt, ...)
 {
-	ABS_TIME	b_time;
-	boolean_t	no_acid_tp_behavior, java = FALSE, safe;
+	boolean_t	non_acid_tp_behavior, java = FALSE, safe;
 	char		*free_string_pointer, *free_string_pointer_start;
 	char		str_buffer[MAX_NAME_LENGTH], *tmp_buff_ptr, *xtrnl_table_name;
-	int		grace, i, pre_alloc_size, rslt, save_mumps_status;
+	int		i, pre_alloc_size, rslt, save_mumps_status;
 	int4 		callintogtm_vectorindex, n, call_buff_size;
 	gparam_list	*param_list;
 	gtm_long_t	*free_space_pointer;
@@ -1227,26 +1219,23 @@ void op_fnfgncal(uint4 n_mvals, mval *dst, mval *package, mval *extref, uint4 ma
 	va_end(var);
 	param_list->n = argcnt;
 	safe = 0 != entry_ptr->ext_call_behaviors[SIGSAFE];
-	no_acid_tp_behavior = !entry_ptr->ext_call_behaviors[ACIDTP];
-	DBGEXCAL((stderr, "Entry: %s, Calls: %s, ACIDTP: %d, Safe: %d\n", entry_ptr->entry_name.addr, entry_ptr->call_name.addr,
-		no_acid_tp_behavior, safe));
 	VERIFY_STORAGE_CHAINS;
-	if (no_acid_tp_behavior)
+	TPTIMEOUT_CHECK_EXPIRY;
+	non_acid_tp_behavior = !entry_ptr->ext_call_behaviors[ACIDTP];
+	DBGEXCAL((stderr, "Entry: %s, Calls: %s, ACIDTP: %d, Safe: %d\n", entry_ptr->entry_name.addr, entry_ptr->call_name.addr,
+		non_acid_tp_behavior, safe));
+	if (non_acid_tp_behavior)
 		TPNOTACID_CHECK(EXCALLSTR);
 	if (entry_ptr->ext_call_behaviors[TERMIO] && (tt == io_std_device.in->type))
 		iott_resetterm(io_std_device.in);
 	save_mumps_status = mumps_status; 			/* Save mumps_status as a callin from external call may change it */
-	if (dollar_tlevel)
-		sys_get_curr_time(&b_time);				/* time starting the external call */
-	assert(INTRPT_OK_TO_INTERRUPT == intrpt_ok_state);		/* Expected for DEFERRED_EXIT_HANDLING_CHECK below */
-	grace = TREF(tptimeout_grace_periods);
+	assert(INTRPT_OK_TO_INTERRUPT == intrpt_ok_state);	/* believed wholesome, but possibly not necessary */
 	TREF(in_ext_call) = TRUE;
 	status = callg((callgfnptr)entry_ptr->fcn, param_list);
 	TREF(in_ext_call) = FALSE;
 	if (entry_ptr->ext_call_behaviors[TERMIO] && (tt == io_std_device.in->type))
 		iott_setterm(io_std_device.in);
-	if (no_acid_tp_behavior)					/* ACIDTP promises minimal exposure, so risk it */
-		TPTIMEOUT_POST_CALLG(safe, b_time, grace);		/* deal with potential signal disruption primarily in TP */
+	TPTIMEOUT_CHECK_EXPIRY;
 	verify_buffer((char *)param_list, (2*n), entry_ptr->entry_name.addr);
 	mumps_status = save_mumps_status;
 	/* Exit from the residual call-in environment(SFF_CI and base frames) which might

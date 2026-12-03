@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2024 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -66,9 +66,7 @@ error_def(ERR_LOCKIS);
 error_def(ERR_LOCKTIMINGINTP);
 
 #define LCKLEVELLMT 511
-#define LOCKTIMESTR "LOCK"
 #define MAX_WARN_STR_ARG_LEN 256
-#define ZALLOCTIMESTR "ZALLOCATE"
 
 /* We made these messages seperate functions because we did not want to do the MAXSTR_BUFF_DECL(buff) declaration in op_lock2,
  * because  MAXSTR_BUFF_DECL macro would allocate a huge stack every time op_lock2 is called.
@@ -88,12 +86,16 @@ STATICFNDCL void level_err(mlk_pvtblk *pvt_ptr)
 STATICFNDCL void tp_warning(mlk_pvtblk *pvt_ptr)
 {
 	MAXSTR_BUFF_DECL(buff);
-	mval		zpos;
+	mstr	tstrt_pos;
+	mval	zpos;
+	DCL_THREADGBL_ACCESS;
 
+	SETUP_THREADGBL_ACCESS;
+	GET_MASTER_TSTART(&tstrt_pos);
 	getzposition(&zpos);
 	MAXSTR_BUFF_INIT;
 	lock_str_to_buff(pvt_ptr, buff, MAX_STRBUFF_INIT);
-	send_msg_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_LOCKTIMINGINTP, 2, zpos.str.len, zpos.str.addr,
+	send_msg_csa(CSA_ARG(NULL) VARLSTCNT(10) ERR_LOCKTIMINGINTP, 4, RTS_ERROR_MSTR(&zpos.str), RTS_ERROR_MSTR(&tstrt_pos),
 		     ERR_LOCKIS, 2, LEN_AND_STR(buff));
 }
 /*

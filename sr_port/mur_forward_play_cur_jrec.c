@@ -291,7 +291,6 @@ uint4	mur_forward_play_cur_jrec(reg_ctl_list *rctl)
 	{
 		assert(NULL != keystr);
 interact3:
-		/* UUID: 319fab38-a7fe-4cbc-9743-8c9b128b2120 */
 		if (keystr->length >= gv_currkey->top)
 		{	/* Ensure keystr->length is undamaged / within design limit */
 			assert(FALSE);

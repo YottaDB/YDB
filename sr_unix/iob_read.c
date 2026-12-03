@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2016 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -16,7 +16,7 @@
 
    BFILE *bf:	file to read
    buf:		buffer to place data read;
-   nbytes:	bytes to read.
+   nbytes:	bytes to read. COMMON_READ ensures nbytes is less than sizeof(int4) and within buffer capacity.
 
 */
 #include "mdef.h"

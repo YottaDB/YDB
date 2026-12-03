@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2002-2025 Fidelity National Information	*
+ * Copyright (c) 2002-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -556,11 +556,6 @@ boolean_t cli_disallow_mupip_set(void)
 	p2 = d_c_cli_present("REGION");
 	p3 = d_c_cli_present("JNLFILE");
 
-	/* any MUPIP SET command should contain at LEAST one of the above qualifiers */
-	disallow_return_value = !(p1 || p2 || p3);
-	CLI_DIS_CHECK;	/* Note CLI_DIS_CHECK_N_RESET is not used as we want to reuse the computed error string (cli_err_str_ptr)
-			 * for the next check as well in case it fails. Note that this can be done only if both checks use
-			 * exactly the same set of qualifiers (which is TRUE in this case). */
 	/* any MUPIP SET command should contain at MOST one of the above qualifiers */
 	disallow_return_value =  cli_check_any2(VARLSTCNT(3) p1, p2, p3);
 	CLI_DIS_CHECK_N_RESET;

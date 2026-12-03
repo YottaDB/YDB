@@ -80,7 +80,7 @@ short iott_open(io_log_name *dev_name, mval *pp, int fd, mval *mspace, int4 time
 	}
 	assert(tt == dev_name->iod->type);
 	tt_ptr = (d_tt_struct *)dev_name->iod->dev_sp;
-	if (tt_ptr->mupintr)
+	if (ioptr->mupintr)
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZINTRECURSEIO);
 	p_offset = 0;
 	old_ichset = ioptr->ichset;

@@ -54,15 +54,15 @@ int		updproc_init(gld_dbname_list **gld_db_files , seq_num *start_jnl_seqno);
 int		upd_log_init(recvpool_user);
 boolean_t	updproc_open_files(gld_dbname_list **gld_db_files, seq_num *start_jnl_seqno);
 void		updproc_stop(boolean_t exit);
-void		updproc_sigstop(void);
+void		updproc_sigstop(int);
 void		updproc_end(void);
 void		updhelper_init(recvpool_user);
 int 		updhelper_reader(void);
 boolean_t	updproc_preread(void);
 void		updhelper_reader_end(void);
-void		updhelper_reader_sigstop(void);
+void		updhelper_reader_sigstop(int);
 int		updhelper_writer(void);
 void		updhelper_writer_end(void);
-void		updhelper_writer_sigstop(void);
+void		updhelper_writer_sigstop(int);
 
 #endif /* UPDPROC_INCLUDED */

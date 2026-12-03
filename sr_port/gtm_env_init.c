@@ -322,7 +322,7 @@ void	gtm_env_init(void)
 		val.addr = GTM_TPNOTACIDTRIES;
 		val.len = SIZEOF(GTM_TPNOTACIDTRIES) - 1;
 		tpnat = trans_numeric(&val, &is_defined, TRUE);
-		if ((is_defined && (0 == tpnat)) || ((TPNOTACID_LIM_MAX_TRIES >= tpnat) && (CDB_STAGNATE < tpnat)))
+		if (is_defined && ((0 == tpnat) || ((TPNOTACID_LIM_MAX_TRIES >= tpnat) && (CDB_STAGNATE < tpnat))))
 			TREF(tpnotacidtries) = tpnat;
 		/* Initialize $gtm_tprestart_log_first */
 		val.addr = GTM_TPRESTART_LOG_FIRST;
@@ -383,20 +383,26 @@ void	gtm_env_init(void)
 		val.len = STR_LIT_LEN(GTM_EXTRACT_NOCOL);
 		TREF(jnl_extract_nocol) = trans_numeric(&val, &is_defined, TRUE);
 #		endif
+		/* Initialize tptimeout_intervals */
+		TREF(tptimeout_intervals) = TPTIME_DEF_INTVL;
+		val.addr = GTM_TPTIME_INTERVALS;
+		val.len = sizeof(GTM_TPTIME_INTERVALS) - 1;
+		if ((tpnat = trans_numeric(&val, &is_defined, TRUE)) && (0 < tpnat) && (TPTIME_MAX_INTVL >= tpnat))
+			TREF(tptimeout_intervals) = tpnat;				 /* WARNING: assignment above */
 		/* Initialize dollar_zmaxtptime */
 		TREF(dollar_zmaxtptime) = TPTIMEOUT_DEFAULT_TIME;
 		val.addr = GTM_ZMAXTPTIME;
-		val.len = SIZEOF(GTM_ZMAXTPTIME) - 1;
-		if (SS_NORMAL == (status = TRANS_LOG_NAME(&val, &trans, buf, SIZEOF(buf), do_sendmsg_on_log2long)))
-		{
+		val.len = sizeof(GTM_ZMAXTPTIME) - 1;
+		if (SS_NORMAL == (status = TRANS_LOG_NAME(&val, &trans, buf, sizeof(buf), do_sendmsg_on_log2long)))
+		{									 /* WARNING: assignment above */
 			save_errno = errno;
-			assert(SIZEOF(buf) > trans.len);
+			assert(sizeof(buf) > trans.len);
 			*(char *)(buf + trans.len) = 0;
 			time = strtod(buf, NULL) + 0.0005;				/* round to millisec precision */
 			assert(MV_BIAS == MILLISECS_IN_SEC);				/* check math if this changes */
 			time *= MV_BIAS;
 			i = (int)time;
-			if ((ERANGE != save_errno) && (0 < (i / TPTIMEOUT_GRACE_RNDS)) && (TPTIMEOUT_MAX_TIME >= i))
+			if ((ERANGE != save_errno) && (TPTIMEOUT_MAX_TIME >= i) && (0 < (i / TREF(tptimeout_intervals))))
 				TREF(dollar_zmaxtptime) = i;
 		}
 		/* See if $gtm_ztrap_new/GTM_ZTRAP_NEW has been specified */

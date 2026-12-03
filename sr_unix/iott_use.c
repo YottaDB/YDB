@@ -66,7 +66,7 @@ GBLREF boolean_t		ctrlc_on, hup_on, prin_in_dev_failure, prin_out_dev_failure;
 GBLREF char			*CURSOR_ADDRESS, *CLR_EOL, *CLR_EOS;
 GBLREF io_pair			io_curr_device, io_std_device;
 GBLREF mval			dollar_zstatus;
-GBLREF void			(*ctrlc_handler_ptr)();
+GBLREF gtm_siginfo_handler_t	ctrlc_handler_ptr;
 GBLREF volatile boolean_t	dollar_zininterrupt;
 
 LITREF unsigned char	io_params_size[];
@@ -112,13 +112,13 @@ void iott_use(io_desc *iod, mval *pp)
 	tt_ptr = (d_tt_struct *)iod->dev_sp;
 	if (*(pp->str.addr + p_offset) != iop_eol)
 	{
-		if (tt_ptr->mupintr)
+		if (iod->mupintr)
 		{
 			if (dollar_zininterrupt)
 				RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZINTRECURSEIO);
 			else
 			{	/* The interrupted read was not properly resumed so clear it now */
-				tt_ptr->mupintr = FALSE;
+				iod->mupintr = FALSE;
 				tt_ptr->tt_state_save.who_saved = ttwhichinvalid;
 				io_find_mvstent(iod, TRUE);
 			}
@@ -182,7 +182,7 @@ void iott_use(io_desc *iod, mval *pp)
 							{	/* if this is $PRINCIPAL make sure the ctrlc_handler is enabled */
 								sigemptyset(&act.sa_mask);
 								act.sa_flags = 0;
-								act.sa_handler = ctrlc_handler_ptr;
+								act.sa_sigaction = ctrlc_handler_ptr;
 								sigaction(SIGINT, &act, 0);
 								ctrlc_on = TRUE;
 							}
@@ -227,8 +227,10 @@ void iott_use(io_desc *iod, mval *pp)
 						{	/* if cenable, ctrlc_handler active anyway, else depends on ctrap=$c(3) */
 							sigemptyset(&act.sa_mask);
 							act.sa_flags = 0;
-							act.sa_handler = (CTRLC_MSK & tt_ptr->enbld_outofbands.mask)
-								? ctrlc_handler_ptr : SIG_IGN;
+							if (CTRLC_MSK & tt_ptr->enbld_outofbands.mask)
+								act.sa_sigaction = ctrlc_handler_ptr;
+							else
+								act.sa_handler = SIG_IGN;
 							sigaction(SIGINT, &act, 0);
 						}
 					}
@@ -331,7 +333,7 @@ void iott_use(io_desc *iod, mval *pp)
 						{	/* if $PRINCIPAL, enable hup_handler; similar code in term_setup.c */
 							sigemptyset(&act.sa_mask);
 							act.sa_flags = 0;
-							act.sa_handler = ctrlc_handler_ptr;
+							act.sa_sigaction = ctrlc_handler_ptr;
 							sigaction(SIGHUP, &act, 0);
 							hup_on = TRUE;
 						}
@@ -587,9 +589,9 @@ void iott_use(io_desc *iod, mval *pp)
 				RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(8) ERR_SYSCALL, 5, LIT_AND_LEN("tcflush input"),
 					CALLFROM, errno);
 		}
-	} else if (tt_ptr->mupintr && !dollar_zininterrupt)
+	} else if (iod->mupintr && !dollar_zininterrupt)
 	{	/* The interrupted read was not properly resumed so clear it now */
-		tt_ptr->mupintr = FALSE;
+		iod->mupintr = FALSE;
 		tt_ptr->tt_state_save.who_saved = ttwhichinvalid;
 		io_find_mvstent(iod, TRUE);	/* clear mv stack entry */
 	}

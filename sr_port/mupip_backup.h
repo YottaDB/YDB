@@ -1,6 +1,7 @@
 /****************************************************************
  *								*
- *	Copyright 2001, 2006 Fidelity Information Services, Inc	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
+ * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
@@ -13,6 +14,6 @@
 #define MUPIP_BACKUP_INCLUDED
 
 void mupip_backup(void);
-void mupip_backup_call_on_signal(void);
+void mupip_backup_call_on_signal(int);
 
 #endif /* MUPIP_BACKUP_INCLUDED */

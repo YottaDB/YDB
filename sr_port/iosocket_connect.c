@@ -96,7 +96,7 @@ boolean_t iosocket_connect(socket_struct *sockptr, int4 msec_timeout, boolean_t 
 	need_socket = need_connect = TRUE;
 	need_poll = FALSE;
 	/* Check for restart */
-	if (dsocketptr->mupintr)
+	if (iod->mupintr)
 	{       /* We have a pending read restart of some sort - check we aren't recursing on this device */
 		assertpro(sockwhich_invalid != sockintr->who_saved);	/* Interrupt should never have an invalid save state */
 		if (dollar_zininterrupt)
@@ -119,13 +119,14 @@ boolean_t iosocket_connect(socket_struct *sockptr, int4 msec_timeout, boolean_t 
 				POP_MV_STENT();	 /* pop if top of stack */
 			else
 			{       /* else mark it unused, see iosocket_open for use */
+				glist_unprotect_str(&mv_zintdev->mv_st_cont.mvs_zintdev.curr_sp_buffer);
 				mv_zintdev->mv_st_cont.mvs_zintdev.buffer_valid = FALSE;
 				mv_zintdev->mv_st_cont.mvs_zintdev.io_ptr = NULL;
 			}
 			DBGSOCK((stdout, "socconn: mv_stent found - endtime: %d/%d\n", end_time.at_sec, end_time.at_usec));
 		} else
 			DBGSOCK((stdout, "socconn: no mv_stent found !!\n"));
-		real_dsocketptr->mupintr = dsocketptr->mupintr = FALSE;
+		real_dsocketptr->iod->mupintr = iod->mupintr = FALSE;
 		real_sockintr->who_saved = sockintr->who_saved = sockwhich_invalid;
 	} else if (NO_M_TIMEOUT != msec_timeout)
 	{
@@ -556,7 +557,7 @@ boolean_t iosocket_connect(socket_struct *sockptr, int4 msec_timeout, boolean_t 
 				} else
 					real_sockintr->end_time_valid = sockintr->end_time_valid = FALSE;
 				real_sockintr->newdsocket = sockintr->newdsocket = newdsocket;
-				real_dsocketptr->mupintr = dsocketptr->mupintr = TRUE;
+				real_dsocketptr->iod->mupintr = iod->mupintr = TRUE;
 				d_socket_struct_len = SIZEOF(d_socket_struct) +
 							(SIZEOF(socket_struct) * (gtm_max_sockets - 1));
 				ENSURE_STP_FREE_SPACE(d_socket_struct_len);
@@ -568,6 +569,7 @@ boolean_t iosocket_connect(socket_struct *sockptr, int4 msec_timeout, boolean_t 
 				mv_chain->mv_st_cont.mvs_zintdev.curr_sp_buffer.addr = (char *)stringpool.free;
 				memcpy (stringpool.free, (unsigned char *)newdsocket, d_socket_struct_len);
 				stringpool.free += d_socket_struct_len;
+				glist_protect_str(&mv_chain->mv_st_cont.mvs_zintdev.curr_sp_buffer);
 				mv_chain->mv_st_cont.mvs_zintdev.io_ptr = iod;
 				mv_chain->mv_st_cont.mvs_zintdev.buffer_valid = TRUE;
 				socketus_interruptus++;
@@ -585,7 +587,6 @@ boolean_t iosocket_connect(socket_struct *sockptr, int4 msec_timeout, boolean_t 
 	/* update dollar_key */
 	len = SIZEOF(ESTABLISHED) - 1;
 	memcpy(&iod->dollar.key[0], ESTABLISHED, len);
-	/* UUID: `fe02bb5c-0be4-43d5-9c80-d2e34e9abe8f`	*/
 	APPEND_DKEY('|', iod->dollar.key, len, sockptr->handle, sockptr->handle_len);
 	/* translate internal address to numeric ip address */
 	assert(FALSE == need_socket);

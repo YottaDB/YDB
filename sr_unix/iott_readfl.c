@@ -187,13 +187,13 @@ int	iott_readfl(mval *v, int4 length, int4 msec_timeout)	/* timeout in milliseco
 	/* if utf8_active, need room for multi byte characters plus wint_t buffer */
 	exp_length = utf8_active ? (int)(((SIZEOF(wint_t) * length) + (GTM_MB_LEN_MAX * length) + SIZEOF(gtm_int64_t))) : length;
 	zint_restart = FALSE;
-	if (tt_ptr->mupintr)
-	{	/* restore state to before job interrupt */
+	if (io_ptr->mupintr || io_ptr->ztimeout)
+	{	/* restore state to before job interrupt and/or ztimeout */
 		tt_state = &tt_ptr->tt_state_save;
 		assertpro(ttwhichinvalid != tt_state->who_saved);
 		if (dollar_zininterrupt)
 		{
-			tt_ptr->mupintr = FALSE;
+			io_ptr->mupintr = FALSE;
 			tt_state->who_saved = ttwhichinvalid;
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZINTRECURSEIO);
 		}
@@ -234,7 +234,7 @@ int	iott_readfl(mval *v, int4 length, int4 msec_timeout)	/* timeout in milliseco
 			zb_ptr = tt_state->zb_ptr;
 			zb_top = tt_state->zb_top;
 			tt_state->who_saved = ttwhichinvalid;
-			tt_ptr->mupintr = FALSE;
+			io_ptr->mupintr = io_ptr->ztimeout = FALSE;
 			zint_restart = TRUE;
 		}
 	}
@@ -339,8 +339,8 @@ int	iott_readfl(mval *v, int4 length, int4 msec_timeout)	/* timeout in milliseco
 	{
 		if (outofband)
 		{
-			if (jobinterrupt == outofband)
-			{	/* save state if jobinterrupt */
+			if ((jobinterrupt == outofband) || (ztimeout == outofband))
+			{	/* save state if jobinterrupt or ztimeout */
 				tt_state = &tt_ptr->tt_state_save;
 				tt_state->who_saved = ttread;
 				tt_state->length = length;
@@ -371,7 +371,10 @@ int	iott_readfl(mval *v, int4 length, int4 msec_timeout)	/* timeout in milliseco
 				tt_state->end_time = end_time;
 				tt_state->zb_ptr = zb_ptr;
 				tt_state->zb_top = zb_top;
-				tt_ptr->mupintr = TRUE;
+				if (jobinterrupt == outofband)
+					io_ptr->mupintr = TRUE;
+				else	/* Avoid issuing the ZINTRECURSEIO error, as in the mupintr case */
+					io_ptr->ztimeout = TRUE;
 				REVERT_GTMIO_CH(&io_curr_device, ch_set);
 			} else
 			{

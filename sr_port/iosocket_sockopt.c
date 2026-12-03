@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2022 Fidelity National Information		*
+ * Copyright (c) 2022-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -44,7 +44,12 @@ int iosocket_getsockopt(socket_struct *socketptr, char *optname, int option, int
 		errlen = STRLEN(errptr);
 		trap = socketptr->ioerror;
 		SET_DOLLARDEVICE_ONECOMMA_ERRSTR(dsocketptr->iod, errptr, errlen);
-		if (freesocket || trap)
+		/* 
+		 * Free/close only when the caller owns the socket (freesocket): iosocket_use passes FALSE for a
+		 * shallow copy that shares the live socket's sd/buffer/sa storage. Report only under IOERROR=TRAP,
+		 * independent of freesocket, so a NOTRAP caller returns FALSE (and sets $device) without an error.
+		 */
+		if (freesocket)
 		{
 			if (FD_INVALID != socketptr->sd)
 			{
@@ -52,9 +57,10 @@ int iosocket_getsockopt(socket_struct *socketptr, char *optname, int option, int
 				socketptr->sd = FD_INVALID;
 			}
 			SOCKET_FREE(socketptr);
+		}
+		if (trap)
 			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(7) ERR_GETSOCKOPTERR, 5,
 			      LEN_AND_STR(optname), real_errno, errlen, errptr);
-		}
 		return FALSE;
 	}
 	return TRUE;
@@ -79,7 +85,12 @@ int iosocket_setsockopt(socket_struct *socketptr, char *optname, int option, int
 		errlen = STRLEN(errptr);
 		trap = socketptr->ioerror;
 		SET_DOLLARDEVICE_ONECOMMA_ERRSTR(dsocketptr->iod, errptr, errlen);
-		if (freesocket || trap)
+		/* 
+		 * Free/close only when the caller owns the socket (freesocket): iosocket_use passes FALSE for a
+		 * shallow copy that shares the live socket's sd/buffer/sa storage. Report only under IOERROR=TRAP,
+		 * independent of freesocket, so a NOTRAP caller returns FALSE (and sets $device) without an error.
+		 */
+		if (freesocket)
 		{
 			if (FD_INVALID != socketptr->sd)
 			{
@@ -87,9 +98,10 @@ int iosocket_setsockopt(socket_struct *socketptr, char *optname, int option, int
 				socketptr->sd = FD_INVALID;
 			}
 			SOCKET_FREE(socketptr);
+		}
+		if (trap)
 			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(7) ERR_SETSOCKOPTERR, 5,
 			      LEN_AND_STR(optname), real_errno, errlen, errptr);
-		}
 		return FALSE;
 	}
 	return TRUE;

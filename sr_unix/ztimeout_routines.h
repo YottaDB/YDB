@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2018-2023 Fidelity National Information	*
+ * Copyright (c) 2018-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -11,6 +11,7 @@
  ****************************************************************/
 #include "mdef.h"
 #include "mdefsp.h"
+#include "gt_timer.h"
 
 typedef struct
 {
@@ -22,7 +23,7 @@ typedef struct
 
 void check_and_set_ztimeout(mval *inp_val);
 void ztimeout_action(void);
-void ztimeout_expired(void);
+void ztimeout_expired(TID tid, int4 len, void *data);
 void ztimeout_process(void);
 void ztimeout_clear_timer(void);
 int get_ztimeout(mval *result);

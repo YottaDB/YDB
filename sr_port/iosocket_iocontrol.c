@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2024 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -52,7 +52,6 @@ error_def(ERR_SETSOCKOPTERR);
 
 
 /* for iosocket_dlr_zkey */
-#define FORMATTIMESTR	"FORMAT"
 #define LISTENING	"LISTENING|"
 #define READ		"READ|"
 #define WRITE		"WRITE|"
@@ -475,7 +474,7 @@ void  iosocket_block_iocontrol(io_desc *iod, mval *option, mval *returnarg)
 		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(4) ERR_CURRSOCKOFR, 2, dsocketptr->current_socket, dsocketptr->n_socket);
 		return;
 	}
-	if (dsocketptr->mupintr)
+	if (iod->mupintr)
 	{
 		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(1) ERR_ZINTRECURSEIO);
 		return;

@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2025 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -30,11 +30,13 @@
 #include "mupipbckup.h"
 #include "mupip_exit.h"
 #include "mu_getlst.h"
+#include "is_valid_regname.h"
 
 GBLDEF	bool		region;
 GBLREF	bool		error_mupip;
 GBLREF	boolean_t	jnlpool_init_needed;
 
+error_def(ERR_CLIERR);
 error_def(ERR_GTMCURUNSUPP);
 error_def(ERR_MUNOACTION);
 error_def(ERR_MUNODBNAME);
@@ -48,11 +50,19 @@ void mupip_set(void)
 	uint4		status;
 	int		cli_stat;
 	boolean_t	set_journal, set_replication;
+	DCL_THREADGBL_ACCESS;
 
+	SETUP_THREADGBL_ACCESS;
 	jnlpool_init_needed = TRUE;
 	file = cli_present("FILE") == CLI_PRESENT;
 	region = cli_present("REGION") == CLI_PRESENT;
 	jnlfile = cli_present("JNLFILE") == CLI_PRESENT;
+	if (!file && !region && !jnlfile && (0 != TREF(parms_cnt)))
+	{
+		region = is_valid_regname("WHAT");
+		if (!region)
+			file = TRUE;
+	}
 	cli_stat =  cli_present("JOURNAL"); /* just save a call to cli_present */
 	set_journal = ((CLI_PRESENT == cli_stat) || (CLI_NEGATED == cli_stat));
 	cli_stat =  cli_present("REPLICATION"); /* just save a call to cli_present */
@@ -60,7 +70,7 @@ void mupip_set(void)
 	if (region)
 	{
 		gvinit();
-		mu_getlst("WHAT", SIZEOF(mu_set_rlist));
+		mu_getlst(WHATREG, SIZEOF(mu_set_rlist));
 		if (error_mupip)
 			mupip_exit(ERR_MUNOACTION);
 		db_fn_len = 0;
@@ -68,18 +78,18 @@ void mupip_set(void)
 	{
 		db_fn_len = SIZEOF(db_fn);
 		memset(db_fn, 0, db_fn_len);
-		if (!cli_get_str("WHAT", db_fn, &db_fn_len))
+		if (!cli_get_str(WHATFILE, db_fn, &db_fn_len))
 			mupip_exit(ERR_MUNODBNAME);
-	} else
+	} else if (jnlfile)
 	{
-		assert(jnlfile);
 		jnl_fn_len = JNL_NAME_SIZE;
 		if (!cli_get_str("WHAT", jnl_fn, &jnl_fn_len))
 			mupip_exit(ERR_MUNOACTION);
 		jnl_fn[jnl_fn_len] = '\0';
 		status = mupip_set_jnlfile(jnl_fn, SIZEOF(jnl_fn));
 		mupip_exit(status);
-	}
+	} else
+		mupip_exit(ERR_MUNODBNAME);
 	if(CLI_PRESENT == cli_present("VERSION"))
 	{
 		mupip_exit(ERR_GTMCURUNSUPP);

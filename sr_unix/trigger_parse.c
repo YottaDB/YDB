@@ -705,7 +705,7 @@ STATICFNDEF boolean_t process_subscripts(char *subscr_str, uint4 *subscr_len, ch
 			lvn_len[lvn_count] = tmp_len;
 			lvn_count++;
 			if (MAX_LVN_COUNT <= lvn_count)
-			{	/* UUID: 0d5f5109-17ee-4dc7-8108-8ccc62843e8a */
+			{	
 				util_out_print_gtmio("Too many subscripts", FLUSH);
 				return FALSE;
 			}

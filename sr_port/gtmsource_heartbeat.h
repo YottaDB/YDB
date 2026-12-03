@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2017 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -29,6 +29,6 @@ GBLREF	repl_heartbeat_que_entry_t	*repl_heartbeat_free_head;
 GBLREF	time_t				last_sent_time;
 GBLREF	time_t				earliest_sent_time;
 
-void gtmsource_heartbeat_timer(TID tid, int4 interval_len, int *interval_ptr);
+void gtmsource_heartbeat_timer(TID tid, int4 interval_len, void *interval_ptr_vp);
 
 #endif /* GTMSOURCE_HEARTBEAT_H */

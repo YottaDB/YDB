@@ -1,6 +1,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;								;
-; Copyright (c) 2006-2025 Fidelity National Information		;
+; Copyright (c) 2006-2026 Fidelity National Information		;
 ; Services, Inc. and/or its subsidiaries. All rights reserved.	;
 ;								;
 ;	This source code contains the intellectual property	;
@@ -9,7 +9,7 @@
 ;	the license, please stop and do not read further.	;
 ;								;
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-gdeput:	;output the result of the session to the global directory file
+gdeput:	;output the result of the session to the global directory file; the labels ending in "z:" are used by zgbldir/loadcheck test
 GDEPUT()
 	n rec,gds,cregs,csegs,cregcnt,csegcnt,maxrecsize,mapcnt,map,hasSpanGbls,isSpanned,curMapSpanning,prevMapSpanning
 	n varmapslen,vargblnamelen,tmplen,ptrsize,varmapoff,gnamcnt,gblnamelen,filler16byte,filler12byte,filler45byte
@@ -42,20 +42,20 @@ GDEPUT()
 	s $p(filler12byte,ZERO,12)=ZERO
 	s $p(filler16byte,ZERO,16)=ZERO
 ; contents
-	s rec=rec_$tr($j("",ptrsize)," ",ZERO)			; not used (gd_addr.local_locks)
+lockz:	s rec=rec_$tr($j("",ptrsize)," ",ZERO)			; not used (gd_addr.local_locks)
 	s rec=rec_$$num2bin(4,maxrecsize)			; max rec size
 	s filesize=SIZEOF("gd_contents")
-	s rec=rec_$$num2bin(4,mapcnt)_$$num2bin(4,cregcnt)	; maps,regs
-	s rec=rec_$$num2bin(4,csegcnt)_$$num2bin(4,gnamcnt) 	; segs,gblnames
-	s rec=rec_$$num2bin(4,varmapslen)			; varmapslen
+mcntz:	s rec=rec_$$num2bin(4,mapcnt)_$$num2bin(4,cregcnt)	; maps,regs
+gncntz:	s rec=rec_$$num2bin(4,csegcnt)_$$num2bin(4,gnamcnt) 	; segs,gblnames
+vmlnz:	s rec=rec_$$num2bin(4,varmapslen)			; varmapslen
 	s rec=rec_$$num2bin(ptrsize,filesize)			; mapptr
-	s varmapoff=filesize+(mapcnt*SIZEOF("gd_map"))     	; offset of variable length map section
+vmoffz:	s varmapoff=filesize+(mapcnt*SIZEOF("gd_map"))     	; offset of variable length map section
 	s filesize=varmapoff+varmapslen
-	s rec=rec_$$num2bin(ptrsize,filesize)			; regionptr
+rptrz	s rec=rec_$$num2bin(ptrsize,filesize)			; regionptr
 	s filesize=filesize+(cregcnt*SIZEOF("gd_region"))
-	s rec=rec_$$num2bin(ptrsize,filesize)			; segmentptr
+sptrz:	s rec=rec_$$num2bin(ptrsize,filesize)			; segmentptr
 	s filesize=filesize+(csegcnt*SIZEOF("gd_segment"))
-	s rec=rec_$$num2bin(ptrsize,filesize)			; gblnameptr
+gptrz:	s rec=rec_$$num2bin(ptrsize,filesize)			; gblnameptr
 	s filesize=filesize+(gnamcnt*SIZEOF("gd_gblname"))
 	i inst>0 d
 	. s rec=rec_$$num2bin(ptrsize,filesize)			; instptr
@@ -189,15 +189,15 @@ mapfixed:(i,key)
 	n tmpmaplen,tmpnamelen,reg
 	d writerec
 	s tmpmaplen=varmapslen(i)
-	s rec=rec_$$num2bin(4,varmapoff)		; gvkey.offset
+koffz:	s rec=rec_$$num2bin(4,varmapoff)		; gvkey.offset
 	i (gtm64=TRUE) s rec=rec_$$num2bin(4,0) 	; add padding
 	s reg=map(key)
-	s rec=rec_$$num2bin(4,cregs(reg,"offset"))	; reg.offset
+roffz:	s rec=rec_$$num2bin(4,cregs(reg,"offset"))	; reg.offset
 	i (gtm64=TRUE) s rec=rec_$$num2bin(4,0)		; add padding
 	s rec=rec_$$num2bin(4,0)			; old_reg.addr
 	i (gtm64=TRUE) s rec=rec_$$num2bin(4,0)		; add padding
 	s tmpnamelen=vargblnamelen(i)
-	s rec=rec_$$num2bin(4,tmpnamelen)		; gvname_len
+namlnz:	s rec=rec_$$num2bin(4,tmpnamelen)		; gvname_len
 	s rec=rec_$$num2bin(4,tmpmaplen+1)		; gvkey_len
 	s varmapoff=varmapoff+tmpmaplen+2
 	s curMapSpanning=(tmpnamelen'=tmpmaplen)
@@ -206,7 +206,7 @@ mapfixed:(i,key)
 	q
 mapvariable:(i,key)
 	d writerec
-	s rec=rec_key_ZERO_ZERO
+keyz:	s rec=rec_key_ZERO_ZERO
 	q
 cregion:
 	d writerec
@@ -214,7 +214,7 @@ cregion:
 	s rec=rec_s_$tr($j("",MAXREGLN-$l(s))," ",ZERO)
 	s rec=rec_$$num2bin(2,regs(s,"KEY_SIZE"))
 	s rec=rec_$$num2bin(4,regs(s,"RECORD_SIZE"))
-	s rec=rec_$$num2bin(4,csegs(regs(s,"DYNAMIC_SEGMENT"),"offset"))
+sgoffz:	s rec=rec_$$num2bin(4,csegs(regs(s,"DYNAMIC_SEGMENT"),"offset"))
 	i (gtm64=TRUE) s rec=rec_$$num2bin(4,0) ; padding
 	s rec=rec_$$num2bin(ptrsize,0)
 	s rec=rec_ZERO						; OPEN state

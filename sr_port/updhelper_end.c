@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2005-2018 Fidelity National Information	*
+ * Copyright (c) 2005-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -35,7 +35,7 @@
 #include "mupip_exit.h"
 #include "repl_log.h"
 
-GBLREF	void			(*call_on_signal)();
+GBLREF	void			(*call_on_signal)(int);
 GBLREF	recvpool_addrs		recvpool;
 GBLREF	upd_helper_entry_ptr_t	helper_entry;
 GBLREF	int4			forced_exit_err;
@@ -92,7 +92,7 @@ static void updhelper_writer_stop(boolean_t exit)
 	return;
 }
 
-void updhelper_reader_sigstop(void)
+void updhelper_reader_sigstop(int sig)
 { /* reader termination due to a signal */
 	updhelper_reader_stop(FALSE);
 	return;
@@ -104,7 +104,7 @@ void updhelper_reader_end(void)
 	return;
 }
 
-void updhelper_writer_sigstop(void)
+void updhelper_writer_sigstop(int sig)
 { /* writer termination due to a signal  */
 	updhelper_writer_stop(FALSE);
 	return;

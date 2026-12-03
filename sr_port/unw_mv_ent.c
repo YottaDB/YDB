@@ -90,7 +90,7 @@ GBLREF mval			*dollar_ztvalue;
 GBLREF symval			*trigr_symval_list;
 #  ifdef DEBUG
 GBLREF unsigned int		count_prohibit_longjmp;
-GBLREF ch_ret_type		(*ch_at_trigger_init)();
+GBLREF ch_fptr_type		ch_at_trigger_init;
 GBLREF gtm_trigger_parms	*gtm_trigprm_last;
 GBLREF gv_trigger_t		*gtm_trigdsc_last;		/* For debugging purposes - parms gtm_trigger called with */
 #  endif
@@ -467,7 +467,7 @@ boolean_t unw_mv_ent(mv_stent *mv_st_ent, boolean_t unwind_newvars)
 					if (NULL != mv_st_ent->mv_st_cont.mvs_zintdev.io_ptr)
 					{	/* This mv_stent has not been processed yet */
 						tt_ptr = (d_tt_struct *)(mv_st_ent->mv_st_cont.mvs_zintdev.io_ptr->dev_sp);
-						tt_ptr->mupintr = FALSE;
+						mv_st_ent->mv_st_cont.mvs_zintdev.io_ptr->mupintr = FALSE;
 						tt_ptr->tt_state_save.who_saved = ttwhichinvalid;
 						mv_st_ent->mv_st_cont.mvs_zintdev.buffer_valid = FALSE;
 						mv_st_ent->mv_st_cont.mvs_zintdev.io_ptr = NULL;
@@ -478,7 +478,7 @@ boolean_t unw_mv_ent(mv_stent *mv_st_ent, boolean_t unwind_newvars)
 					{	/* This mv_stent has not been processed yet */
 						rm_ptr = (d_rm_struct *)(mv_st_ent->mv_st_cont.mvs_zintdev.io_ptr->dev_sp);
 						assert(rm_ptr->is_pipe || rm_ptr->fifo || rm_ptr->follow);
-						rm_ptr->mupintr = FALSE;
+						mv_st_ent->mv_st_cont.mvs_zintdev.io_ptr->mupintr = FALSE;
 						rm_ptr->pipe_save_state.who_saved = pipewhich_invalid;
 						mv_st_ent->mv_st_cont.mvs_zintdev.buffer_valid = FALSE;
 						mv_st_ent->mv_st_cont.mvs_zintdev.io_ptr = NULL;
@@ -490,7 +490,7 @@ boolean_t unw_mv_ent(mv_stent *mv_st_ent, boolean_t unwind_newvars)
 						dsocketptr = (d_socket_struct *)(mv_st_ent->mv_st_cont.mvs_zintdev.io_ptr->dev_sp);
 						sockintr = &dsocketptr->sock_save_state;
 						sockintr->end_time_valid = FALSE;
-						dsocketptr->mupintr = FALSE;
+						mv_st_ent->mv_st_cont.mvs_zintdev.io_ptr->mupintr = FALSE;
 						if (sockwhich_connect == sockintr->who_saved)
 						{	/* clean up socketptr structure */
 							socketptr = (socket_struct *)mv_st_ent->mv_st_cont.mvs_zintdev.socketptr;

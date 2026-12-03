@@ -264,7 +264,7 @@ void		dse_chng_fhead(void);
 void		dse_chng_rhead(void);
 void		dse_close(void);
 void		dse_crit(void);
-void		dse_ctrlc_handler(int sig);
+void		dse_ctrlc_handler(int sig, siginfo_t *info, void *context);
 void		dse_ctrlc_setup(void);
 int		dse_data(char *dst, int *len);
 void		dse_dmp(void);

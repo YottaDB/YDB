@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2025 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -34,6 +34,7 @@
 #define	GTM_TPRESTART_LOG_FIRST		"$gtm_tprestart_log_first"
 #define GTM_NONTPRESTART_LOG_DELTA	"$gtm_nontprestart_log_delta"
 #define	GTM_NONTPRESTART_LOG_FIRST	"$gtm_nontprestart_log_first"
+#define	GTM_TPTIME_INTERVALS		"$gtm_tptime_intervals"
 #define	GTM_ZMAXTPTIME			"$gtm_zmaxtptime"
 /* 	GTM_DIRTREE_COLLHDR_ALWAYS	"$gtm_dirtree_collhdr_always"	dbg-only use in gvcst_put hence no #define for it or
 									else the D9I10002703 subtest will need changes for this.
@@ -95,6 +96,7 @@
 /* -------------------------- UNIX only --------------------------  */
 
 /* Database */
+#define GTM_FTOK_MODE			"$gtm_ftok_mode"
 #define	GTM_TMP_ENV			"$gtm_tmp"
 #define	GTM_TRIGGER_ETRAP		"$gtm_trigger_etrap"
 #define	GTM_SNAPTMPDIR			"$gtm_snaptmpdir"

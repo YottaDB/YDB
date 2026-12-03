@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2024 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -47,8 +47,6 @@ GBLREF	uint4		dollar_trestart;
 GBLREF	unsigned char	*restart_pc, *restart_ctxt;
 GBLREF	volatile int4	outofband;
 
-#define HANGSTR "HANG"
-
 /*
  * ------------------------------------------
  * Hang the process for a specified time.
@@ -78,7 +76,7 @@ void op_hang(mval* num)
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
-	MV_FORCE_MSTIMEOUT(num, &ms, HANGSTR);
+	MV_FORCE_MSTIMEOUT(num, &ms, HANGTIMESTR);
 	if (ms)
 	{
 #		ifdef _AIX	/* AIX times are a bit wobbly, so nudge any 1sec. hang aiming to landing in the next sec */

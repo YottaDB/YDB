@@ -88,7 +88,7 @@ GBLREF VSIG_ATOMIC_T		util_interrupt;
 GBLREF char			cli_err_str[];
 GBLREF boolean_t		write_after_image;
 GBLREF CLI_ENTRY		dse_cmd_ary[];
-GBLREF ch_ret_type		(*stpgc_ch)();			/* Function pointer to stp_gcol_ch */
+GBLREF ch_fptr_type		stpgc_ch;			/* Function pointer to stp_gcol_ch */
 GBLREF void 			(*primary_exit_handler)(void);
 
 GBLDEF block_id			patch_curr_blk;

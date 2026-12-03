@@ -241,6 +241,11 @@ void t_retry(enum cdb_sc failure)
 				/* ^ is in the error message itself so increase the head pointer by 1 below */
 				gvname_mstr.addr = (char*)(buff + 1);
 				gvname_mstr.len = end - buff - 1;
+			} else if ((cdb_sc_badbitmap == failure) || (cdb_sc_bmlmod == failure))
+			{
+				assert(IS_BITMAP_BLK(TAREF1(t_fail_hist_blk, t_tries)));
+				gvname_mstr.addr = (char *)gvname_bitmap;
+				gvname_mstr.len = gvname_bitmap_len;
 			} else
 			{
 				gvname_mstr.addr = (char *)gvname_unknown;
@@ -286,11 +291,11 @@ void t_retry(enum cdb_sc failure)
 				}
 			}
 			assert((cdb_sc_blkmod != t_fail_hist[t_tries]) || (0 != TAREF1(t_fail_hist_blk, t_tries)));
-			send_msg_csa(CSA_ARG(NULL) VARLSTCNT(13) ERR_NONTPRESTART, 11, reg_mstr.len, reg_mstr.addr, c, &fail_hist,
-				&(TAREF1(t_fail_hist_blk, t_tries)), gvname_mstr.len, gvname_mstr.addr,
+			send_msg_csa(CSA_ARG(NULL) VARLSTCNT(15) ERR_NONTPRESTART, 13, RTS_ERROR_MSTR(&reg_mstr), c, &fail_hist,
+				&(TAREF1(t_fail_hist_blk, t_tries)), RTS_ERROR_MSTR(&gvname_mstr),
 				((cdb_sc_blkmod == failure) ? TREF(blkmod_fail_level) : 0),
 				((cdb_sc_blkmod == failure) ? TREF(blkmod_fail_type) : tp_blkmod_nomod),
-				t_restart_entryref.str.len, t_restart_entryref.str.addr);
+				RTS_ERROR_MSTR(&t_restart_entryref.str), RTS_ERROR_MSTR(&(TREF(logtag_value))));
 		}
 		/* If the restart code is something that should not increment t_tries, handle that by decrementing t_tries
 		 * for these special codes just before incrementing it unconditionally. Note that this should be done ONLY IF

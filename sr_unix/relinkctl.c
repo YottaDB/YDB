@@ -240,7 +240,7 @@ int relinkctl_open(open_relinkctl_sgm *linkctl, boolean_t object_dir_missing)
 	int			fd, i, j, rc, save_errno, shmid, status, stat_res, user_id, group_id, perm;
 	struct stat     	stat_buf;
 	size_t			shm_size;
-	boolean_t		is_mu_rndwn_rlnkctl, shm_removed, rctl_create_attempted, rctl_existed, need_shmctl;
+	boolean_t		is_mu_rndwn_rlnkctl, shm_removed, rctl_create_attempted, rctl_existed, need_shmctl, shmctl_error;
 	relinkshm_hdr_t		*shm_base;
 	rtnobjshm_hdr_t		*rtnobj_shm_hdr;
 	relinkctl_data		*hdr;
@@ -336,6 +336,30 @@ int relinkctl_open(open_relinkctl_sgm *linkctl, boolean_t object_dir_missing)
 			SNPRINTF(errstr, SIZEOF(errstr), "fchown() of file %s failed", linkctl->relinkctl_path);
 			ISSUE_RELINKCTLERR_SYSCALL(&linkctl->zro_entry_name, errstr, save_errno);
 		}
+		/* 
+		 * relinkctl file name is predictable under $gtm_linktmpdir (often /tmp).
+		 * For pre-existing files, trust owner only if object-dir owner, current user, or root.
+		 * Skip for MUPIP RUNDOWN -RELINKCTL, which must clean up any relinkctl file.
+		 */
+		if (rctl_existed)
+		{
+			assert('\0' == linkctl->zro_entry_name.addr[linkctl->zro_entry_name.len]);
+			STAT_FILE(linkctl->zro_entry_name.addr, &dir_stat_buf, stat_res);
+			if (-1 == stat_res)
+				dir_stat_buf.st_uid = GETEUID();	/* Object directory unavailable: trust self/root only */
+			if (!is_mu_rndwn_rlnkctl
+					&& (dir_stat_buf.st_uid != stat_buf.st_uid)
+					&& (GETEUID() != stat_buf.st_uid)
+					&& (0 != stat_buf.st_uid))
+			{
+				save_errno = EACCES;
+				CLOSEFILE_RESET(fd, rc);
+				SNPRINTF(errstr, SIZEOF(errstr),
+					"relinkctl file %s owner uid %d not trusted (object directory owner uid %d)",
+					linkctl->relinkctl_path, (int)stat_buf.st_uid, (int)dir_stat_buf.st_uid);
+				ISSUE_RELINKCTLERR_TEXT(&linkctl->zro_entry_name, errstr, save_errno);
+			}
+		}
 		linkctl->fd = fd;
 		if (stat_buf.st_size < RELINKCTL_MMAP_SZ)
 		{
@@ -377,9 +401,25 @@ int relinkctl_open(open_relinkctl_sgm *linkctl, boolean_t object_dir_missing)
 		{
 			hdr->relinkctl_max_rtn_entries = TREF(gtm_autorelink_ctlmax);
 			hdr->relinkctl_hash_buckets = getprime(TREF(gtm_autorelink_ctlmax));
-		} else
-			assert(hdr->relinkctl_hash_buckets == getprime(hdr->relinkctl_max_rtn_entries));
-		shm_size = RELINKCTL_SHM_SIZE(hdr->relinkctl_hash_buckets, hdr->relinkctl_max_rtn_entries);
+		}
+		/* 
+		 * The relinkctl file lives under $gtm_linktmpdir (often /tmp) and inherits permissions from the
+		 * object directory, so its header may be writable by other users and is NOT trusted. Snapshot the
+		 * sizing fields into process-private storage exactly once and validate them before deriving any
+		 * pointers/offsets; all later code must use the private copies and never re-read hdr->relinkctl_*.
+		 */
+		linkctl->max_rtn_entries = (uint4)hdr->relinkctl_max_rtn_entries;
+		linkctl->hash_buckets = (uint4)hdr->relinkctl_hash_buckets;
+		if ((0 == linkctl->max_rtn_entries)
+			|| (RELINKCTL_MAX_ENTRIES < linkctl->max_rtn_entries)
+			|| ((uint4)getprime((int4)linkctl->max_rtn_entries) != linkctl->hash_buckets))
+		{
+			relinkctl_unlock_exclu(linkctl);
+			relinkctl_unmap(linkctl);
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(5) ERR_REQRLNKCTLRNDWN, 3,
+						linkctl->relinkctl_path, RTS_ERROR_MSTR(&linkctl->zro_entry_name));
+		}
+		shm_size = RELINKCTL_SHM_SIZE(linkctl->hash_buckets, linkctl->max_rtn_entries);
 		ADJUST_SHM_SIZE_FOR_HUGEPAGES(shm_size, shm_size); /* Second parameter "shm_size" is adjusted size */
 		if (hdr->initialized)
 		{	/* There is an existing shared memory segment, to which we need to attach. Need lock (already obtained) to
@@ -393,7 +433,51 @@ int relinkctl_open(open_relinkctl_sgm *linkctl, boolean_t object_dir_missing)
 			INTERLOCK_ADD(&hdr->nattached, NULL, 1);
 			if (!is_mu_rndwn_rlnkctl)
 				relinkctl_unlock_exclu(linkctl);
-			if (-1 == (sm_long_t)(shm_base = (relinkshm_hdr_t *)do_shmat(shmid, 0, 0)))
+			/* The shmid also comes from the untrusted mmap header, so cross-check the kernel-reported
+			 * segment size against the validated layout before trusting rec_base derived from it below.
+			 * Compare against the unadjusted size so differing hugepage settings between creator and
+			 * attacher do not cause spurious mismatches.
+			 */
+			if (-1 == shmctl(shmid, IPC_STAT, &shmstat))
+				shmctl_error = TRUE;
+			else
+			{
+				shmctl_error = FALSE;
+#				ifdef DEBUG
+				if (WBTEST_ENABLED(WBTEST_RLNK_SHM_RESIZE) && (1 == gtm_white_box_test_case_count))
+					shmstat.shm_segsz = 0;
+#				endif
+				if ((size_t)shmstat.shm_segsz < RELINKCTL_SHM_SIZE(linkctl->hash_buckets, linkctl->max_rtn_entries))
+				{
+					relinkctl_unlock_exclu(linkctl);
+					relinkctl_unmap(linkctl);
+					RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(5) ERR_REQRLNKCTLRNDWN, 3,
+								linkctl->relinkctl_path, RTS_ERROR_MSTR(&linkctl->zro_entry_name));
+				}
+				/* 
+				 * hdr->relinkctl_shmid comes from untrusted mmap header state.
+				 * Verify shm creator uid matches object-dir owner/current user/root before shmat().
+				 */
+#				ifdef DEBUG
+				if (WBTEST_ENABLED(WBTEST_RLNK_OWNER_MISMATCH))
+					shmstat.shm_perm.cuid = stat_buf.st_uid + 1;
+#				endif
+				if (!is_mu_rndwn_rlnkctl
+						&& (dir_stat_buf.st_uid != shmstat.shm_perm.cuid)
+						&& (GETEUID() != shmstat.shm_perm.cuid)
+						&& (0 != shmstat.shm_perm.cuid))
+				{
+					relinkctl_lock_exclu(linkctl);
+					INTERLOCK_ADD(&hdr->nattached, NULL, -1);
+					relinkctl_unlock_exclu(linkctl);
+					relinkctl_unmap(linkctl);
+					SNPRINTF(errstr, SIZEOF(errstr),
+						"relinkctl shmid=%d creator uid %d not trusted (object directory owner uid %d)",
+						shmid, (int)shmstat.shm_perm.cuid, (int)dir_stat_buf.st_uid);
+					ISSUE_REQRLNKCTLRNDWN_SYSCALL(linkctl, errstr, EACCES);
+				}
+			}
+			if ((shmctl_error) || (-1 == (sm_long_t)(shm_base = (relinkshm_hdr_t *)do_shmat(shmid, 0, 0))))
 			{
 				save_errno = errno;
 				shm_removed = SHM_REMOVED(save_errno);
@@ -405,8 +489,14 @@ int relinkctl_open(open_relinkctl_sgm *linkctl, boolean_t object_dir_missing)
 					INTERLOCK_ADD(&hdr->nattached, NULL, -1);
 					relinkctl_unlock_exclu(linkctl);
 					relinkctl_unmap(linkctl);
-					SNPRINTF(errstr, SIZEOF(errstr), "shmat() failed for shmid=%d shmsize=%llu [0x%llx]",
-						shmid, shm_size, shm_size);
+					if (shmctl_error)
+						SNPRINTF(errstr, SIZEOF(errstr),
+							"shmctl() failed for shmid=%d shmsize=%llu [0x%llx]",
+							shmid, shm_size, shm_size);
+					else
+						SNPRINTF(errstr, SIZEOF(errstr),
+							"shmat() failed for shmid=%d shmsize=%llu [0x%llx]",
+							shmid, shm_size, shm_size);
 					if (!shm_removed)
 						ISSUE_RELINKCTLERR_SYSCALL(&linkctl->zro_entry_name, errstr, save_errno);
 					else
@@ -550,7 +640,7 @@ int relinkctl_open(open_relinkctl_sgm *linkctl, boolean_t object_dir_missing)
 		assert(0 == ((UINTPTR_T)linkctl->shm_hashbase % 8));	/* assert each section is 8-byte aligned at least */
 		/* RELINKSHM_RTNHASH_SIZE definition relies on this for 8-byte alignment */
 		linkctl->rec_base = (relinkrec_t *)((sm_uc_ptr_t)linkctl->shm_hashbase
-						    + RELINKSHM_RTNHASH_SIZE(hdr->relinkctl_hash_buckets));
+						    + RELINKSHM_RTNHASH_SIZE(linkctl->hash_buckets));
 		assert(128 >= SIZEOF(relinkrec_t));	/* or else adjust CACHELINE_PAD_COND filler downwards */
 		assert(0 == ((UINTPTR_T)linkctl->rec_base % 8));	/* assert each section is 8-byte aligned at least */
 		break;
@@ -787,25 +877,26 @@ relinkrec_t *relinkctl_find_record(open_relinkctl_sgm *linkctl, mident *rtnname,
 	uint4			rtnhash, prev_index;
 
 	assert(valid_mname(rtnname));
-	linkctl->n_records = linkctl->hdr->n_records;	/* Make sure we search among all currently existing records */
+	nrec = linkctl->hdr->n_records;
+	if (nrec > linkctl->max_rtn_entries)
+		nrec = linkctl->max_rtn_entries;
+	linkctl->n_records = nrec;	/* Make sure we search among all currently existing records */
 	ptr = linkctl->shm_hashbase;
-	assert(linkctl->hdr->relinkctl_hash_buckets > hash);
+	assert(linkctl->hash_buckets > hash);
 	ptr += hash;
 	prev_index = *ptr;
 	index = prev_index - 1;	/* 'index' is unsigned so will become huge positive number in case *ptr is 0 */
 	base = linkctl->rec_base;
-	nrec = linkctl->n_records;
-	assert(linkctl->hdr->relinkctl_max_rtn_entries >= nrec);
 	while (index < nrec)
 	{
 		rec = &base[index];
-		DEBUG_ONLY(COMPUTE_RELINKCTL_HASH(rtnname, rtnhash, linkctl->hdr->relinkctl_hash_buckets);)
+		DEBUG_ONLY(COMPUTE_RELINKCTL_HASH(rtnname, rtnhash, linkctl->hash_buckets);)
 		assert(rtnhash == hash);
 		/* Check routine name plus null trailer in fixed version */
 		if ((0 == memcmp(&rec->rtnname_fixed.c, rtnname->addr, rtnname->len))
 				&& ('\0' == rec->rtnname_fixed.c[rtnname->len]))
 			return rec;
-		assert(linkctl->hdr->relinkctl_max_rtn_entries >= rec->hashindex_fl);
+		assert(linkctl->max_rtn_entries >= rec->hashindex_fl);
 		prev_index = index + 1;
 		index = rec->hashindex_fl - 1;
 	}
@@ -819,7 +910,11 @@ relinkrec_t *relinkctl_insert_record(open_relinkctl_sgm *linkctl, mident *rtnnam
 	relinkrec_t	*base, *rec;
 	uint4		hash, prev_hash_index, nrec;
 
-	COMPUTE_RELINKCTL_HASH(rtnname, hash, linkctl->hdr->relinkctl_hash_buckets);
+#	ifdef DEBUG
+	if (WBTEST_ENABLED(WBTEST_RLNK_SHM_RESIZE) && (2 == gtm_white_box_test_case_count))
+		linkctl->hdr->relinkctl_hash_buckets = 0;
+#	endif
+	COMPUTE_RELINKCTL_HASH(rtnname, hash, linkctl->hash_buckets);
 	rec = relinkctl_find_record(linkctl, rtnname, hash, &prev_hash_index);
 	if (NULL == rec)
 	{	/* Record not found while not under lock - lock it and try again */
@@ -830,11 +925,11 @@ relinkrec_t *relinkctl_insert_record(open_relinkctl_sgm *linkctl, mident *rtnnam
 			assert(linkctl->locked);
 			nrec = linkctl->n_records;
 			assert(nrec == linkctl->hdr->n_records);	/* Assured by relinkctl_find_record() */
-			if (linkctl->hdr->relinkctl_max_rtn_entries == linkctl->hdr->n_records)
+			if (nrec >= linkctl->max_rtn_entries)
 			{
 				relinkctl_unlock_exclu(linkctl);
 				RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(5) ERR_RELINKCTLFULL, 3, linkctl->zro_entry_name.len,
-					linkctl->zro_entry_name.addr, linkctl->hdr->relinkctl_max_rtn_entries);
+					linkctl->zro_entry_name.addr, linkctl->max_rtn_entries);
 			}
 			base = linkctl->rec_base;
 			rec = base + nrec;

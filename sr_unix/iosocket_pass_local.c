@@ -43,7 +43,7 @@
 #define SENDALL(FD, BUF, BUFLEN, RVAL)		XFERALL(send, FD, BUF, BUFLEN, RVAL)
 
 #define XFERALL(XFOP, FD, BUF, BUFLEN, RVAL)								\
-{													\
+MBSTART {												\
 	int		xf_fd = (FD);									\
 	unsigned char 	*xf_buf = (unsigned char *)(BUF);						\
 	size_t		xf_buflen = (BUFLEN), xf_xfercnt = 0;						\
@@ -73,7 +73,7 @@
 		errno = EINTR;										\
 	}												\
 	RVAL = (-1 == xf_rval) ? (ssize_t)-1 : (ssize_t)xf_xfercnt;					\
-}
+} MBEND
 
 #define PASS_COMPLETE		"PASS_COMPLETE"
 #define ACCEPT_COMPLETE		"ACCEPT_COMPLETE"
@@ -157,7 +157,7 @@ void iosocket_pass_local(io_desc *iod, pid_t pid, int4 msec_timeout, int argcnt,
 		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(4) ERR_CURRSOCKOFR, 2, dsocketptr->current_socket, dsocketptr->n_socket);
 		return;
 	}
-	if (dsocketptr->mupintr)
+	if (iod->mupintr)
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZINTRECURSEIO);
 	socketptr = dsocketptr->socket[dsocketptr->current_socket];
 	if (socket_local != socketptr->protocol)
@@ -257,17 +257,29 @@ void iosocket_pass_local(io_desc *iod, pid_t pid, int4 msec_timeout, int argcnt,
 		}
 		psocketptr = socket_pool->socket[index];
 		/* send handle length */
-		SENDALL(socketptr->sd, &handle->str.len, SIZEOF(handle->str.len), rval);
-		if (-1 == rval)
-			goto ioerr_args_cpy;
-		assert(rval == SIZEOF(handle->str.len));
+		if (WBTEST_ENABLED(WBTEST_SOCK_PASS_NEG_HANDLE))
+		{
+			int neg_one = -1;
+
+			assert(sizeof(neg_one) == sizeof(handle->str.len));
+			SENDALL(socketptr->sd, &neg_one, sizeof(neg_one), rval);
+		} else
+		{
+			SENDALL(socketptr->sd, &handle->str.len, sizeof(handle->str.len), rval);
+			if (-1 == rval)
+				goto ioerr_args_cpy;
+			assert(rval == SIZEOF(handle->str.len));
+		}
 		/* send handle */
-		SENDALL(socketptr->sd, handle->str.addr, handle->str.len, rval);
-		if (-1 == rval)
-			goto ioerr_args_cpy;
-		assert(rval == handle->str.len);
+		do
+		{
+			SENDALL(socketptr->sd, handle->str.addr, handle->str.len, rval);
+			if (-1 == rval)
+				goto ioerr_args_cpy;
+			assert(rval == handle->str.len);
+		} while (WBTEST_ENABLED(WBTEST_SOCK_PASS_NEG_HANDLE));
 		/* send buffer length */
-		SENDALL(socketptr->sd, &psocketptr->buffered_length, SIZEOF(psocketptr->buffered_length), rval);
+		SENDALL(socketptr->sd, &psocketptr->buffered_length, sizeof(psocketptr->buffered_length), rval);
 		if (-1 == rval)
 			goto ioerr_args_cpy;
 		assert(rval == SIZEOF(psocketptr->buffered_length));
@@ -383,7 +395,7 @@ void iosocket_accept_local(io_desc *iod, mval *handlesvar, pid_t pid, int4 msec_
 		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(4) ERR_CURRSOCKOFR, 2, dsocketptr->current_socket, dsocketptr->n_socket);
 		return;
 	}
-	if (dsocketptr->mupintr)
+	if (iod->mupintr)
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZINTRECURSEIO);
 	socketptr = dsocketptr->socket[dsocketptr->current_socket];
 	if (socket_local != socketptr->protocol)
@@ -488,7 +500,7 @@ void iosocket_accept_local(io_desc *iod, mval *handlesvar, pid_t pid, int4 msec_
 	fdcount = mdata.fdcount;
 	fds = (int *)CMSG_DATA(cmsg);
 	assert(((cmsg->cmsg_len - ((char *)CMSG_DATA(cmsg) - (char *)cmsg)) / SIZEOF(int)) == fdcount);
-	if (0 == fdcount)
+	if ((0 >= fdcount) || (MAX_PASS_FDS < fdcount))
 	{
 		if ((NO_M_TIMEOUT != msec_timeout) && !out_of_time)
 		{
@@ -522,6 +534,11 @@ void iosocket_accept_local(io_desc *iod, mval *handlesvar, pid_t pid, int4 msec_
 			goto ioerr_args_cpy;
 		assertpro(SIZEOF(handlestr.len) == rval);
 		assert(SIZEOF(lcl_handle) >= handlestr.len);
+		if (0 > handlestr.len)
+		{	/* peer-supplied length negative -- treat as protocol error */
+			errno = EMSGSIZE;
+			goto ioerr_args_cpy;
+		}
 		handlestr.len = MIN(handlestr.len, SIZEOF(lcl_handle));
 		/* read handle */
 		handlestr.addr = lcl_handle;
@@ -549,6 +566,11 @@ void iosocket_accept_local(io_desc *iod, mval *handlesvar, pid_t pid, int4 msec_
 		if (-1 == rval)
 			goto ioerr_args_cpy;
 		assertpro(SIZEOF(tmpbuflen) == rval);
+		if (MAX_SOCKET_BUFFER_SIZE < tmpbuflen)
+		{	/* peer-supplied length exceeds maximum buffer size -- treat as protocol error */
+			errno = EMSGSIZE;
+			goto ioerr_args_cpy;
+		}
 		psocketptr = iosocket_create(NULL,
 					((tmpbuflen > DEFAULT_SOCKET_BUFFER_SIZE) ? tmpbuflen : DEFAULT_SOCKET_BUFFER_SIZE),
 					fds[fdn], FALSE);

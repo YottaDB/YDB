@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2018 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -12,6 +12,10 @@
 #ifndef CTRLC_HANDLER_DUMMY_H_INCLUDED
 #define CTRLC_HANDLER_DUMMY_H_INCLUDED
 
-void ctrlc_handler_dummy(void);
+#include "gtm_common_defs.h"
+#include "mdef.h"
+#include "gtm_signal.h"
+
+void ctrlc_handler_dummy(int sig, siginfo_t *info, void *context);
 
 #endif

@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2003-2025 Fidelity National Information	*
+ * Copyright (c) 2003-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -440,7 +440,7 @@ uint4 cre_jnl_file_common(jnl_create_info *info, char *rename_fn, int rename_fn_
 		if (!(IS_GTM_IMAGE))
 			gtm_putmsg_csa(CSA_ARG(csa) VARLSTCNT(6) ERR_RENAMEFAIL, 4, info->jnl_len, info->jnl,
 					rename_fn_len, rename_fn);
-		STATUS_MSG(info, info->jnl_len, info->jnl, rename_fn, rename_fn_len);
+		STATUS_MSG(info, info->jnl_len, info->jnl, rename_fn_len, rename_fn);
 		if (latch_just_acquired)
 			rel_latch(&csa->jnl->jnl_buff->io_in_prog_latch);
 		return EXIT_ERR;

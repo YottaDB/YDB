@@ -72,7 +72,6 @@ void_ptr_t fgn_getpak(char *package_name, int msgtype)
 	if (RESTRICTED(library_load_path))
 	{       /* Restrictions in place: allow only paths that canonicalize to somewhere under the canonical $gtm_dist */
 		lpath = NULL;
-		/* UUID: cedcb9ae-7eef-44b7-9c07-e30badc5fe9c */
 		if ((NULL != realpath(gtm_dist, real_gtm_dist)) && (NULL != realpath(package_name, real_package_name)))
 		{
 			real_dist_len = STRLEN(real_gtm_dist);

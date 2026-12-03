@@ -168,7 +168,7 @@ LITREF	char 			*trigger_subs[];
 											\
 	GTM_WHITE_BOX_TEST(WBTEST_HELPOUT_TRIGNAMBAD, ulen, 32);			\
 	if (MAX_MIDENT_LEN < ulen)							\
-	{	/* UUID: 30fefaf8-4e38-430c-a919-07dc861313a9 */			\
+	{				\
 		if (UPDATE_CAN_RETRY(t_tries, t_fail_hist[t_tries]))			\
 			t_retry(cdb_sc_triggermod);					\
 		ulen = MAX_MIDENT_LEN; /* Truncate to MAX_MIDENT_LEN */			\
@@ -598,7 +598,7 @@ STATICFNDEF void dump_all_triggers(void)
 					DEBUG_ONLY(gbl_len = mv_curr_nam.str.len); /* Stash length for WB test case */
 					GTM_WHITE_BOX_TEST(WBTEST_HELPOUT_TRIGNAMBAD, mv_curr_nam.str.len, 32);
 					if ((MAX_MIDENT_LEN < mv_curr_nam.str.len) || (0 > mv_curr_nam.str.len))
-					{	/* UUID: 30fefaf8-4e38-430c-a919-07dc861313a9 */
+					{	
 						if (UPDATE_CAN_RETRY(t_tries, t_fail_hist[t_tries]))
 							t_retry(cdb_sc_triggermod);
 						assert(WBTEST_ENABLED(WBTEST_HELPOUT_TRIGDEFBAD)

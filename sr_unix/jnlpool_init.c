@@ -57,9 +57,12 @@
 #include "gtmsource_srv_latch.h"
 #include "util.h"			/* For OUT_BUFF_SIZE */
 #include "repl_inst_ftok_counter_halted.h"
+#include "eintr_wrappers.h"
 #include "eintr_wrapper_semop.h"
 #include "is_file_identical.h"
 #include "hugetlbfs_overrides.h"
+#include "gtm_stat.h"
+#include "gtm_permissions.h"
 
 GBLREF	jnlpool_addrs_ptr_t			jnlpool;
 GBLREF	jnlpool_addrs_ptr_t			jnlpool_head;
@@ -109,6 +112,7 @@ error_def(ERR_REPLREQRUNDOWN);
 error_def(ERR_REPLWARN);
 error_def(ERR_SRCSRVEXISTS);
 error_def(ERR_SRCSRVNOTEXIST);
+error_def(ERR_PERMGENFAIL);
 error_def(ERR_SRCSRVTOOMANY);
 error_def(ERR_TEXT);
 
@@ -184,13 +188,16 @@ void jnlpool_init(jnlpool_user pool_user, boolean_t gtmsource_startup, boolean_t
 {
 	boolean_t		hold_onto_ftok_sem, is_src_srvr, new_ipc, reset_gtmsrclcl_info = FALSE, slot_needs_init, srv_alive;
 	boolean_t		cannot_activate, ftok_counter_halted, skip_locks, new_tmp_jnlpool, new_dummy_reg, gdid_matched;
+	boolean_t		need_set;
 	char			instfilename[MAX_FN_LEN + 1], machine_name[MAX_MCNAMELEN], scndry_msg[OUT_BUFF_SIZE];
 	gd_region		*r_save, *reg;
-	int			status, save_errno;
+	int			status, save_errno, stat_res, user_id, group_id, perm;
 	int4			index;
 	union semun		semarg;
 	struct semid_ds		semstat;
 	struct shmid_ds		shmstat;
+	struct stat		stat_buf;
+	struct perm_diag_data	pdd;
 	repl_inst_hdr		repl_instance;
 	sm_long_t		status_l;
 	unsigned int		full_len;
@@ -384,6 +391,27 @@ void jnlpool_init(jnlpool_user pool_user, boolean_t gtmsource_startup, boolean_t
 		}
 		DEBUG_ONLY(sem_created = TRUE);
 		new_ipc = TRUE;
+		/* Derive group and permissions for the new IPCs from the instance file. */
+		STAT_FILE(udi->fn, &stat_buf, stat_res);
+		if (-1 == stat_res)
+		{
+			save_errno = errno;
+			ftok_sem_release(tmp_jnlpool->jnlpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
+			RELEASE_NEW_TMP_JNLPOOL(new_tmp_jnlpool, tmp_jnlpool, new_dummy_reg, jnlpool, save_jnlpool, gv_cur_region);
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_JNLPOOLSETUP, 0, ERR_TEXT, 2,
+				RTS_ERROR_LITERAL("Error with stat of replication instance file"), save_errno);
+		}
+		if (!gtm_permissions(&stat_buf, &user_id, &group_id, &perm, PERM_IPC, &pdd))
+		{
+			ftok_sem_release(tmp_jnlpool->jnlpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
+			RELEASE_NEW_TMP_JNLPOOL(new_tmp_jnlpool, tmp_jnlpool, new_dummy_reg, jnlpool, save_jnlpool, gv_cur_region);
+			send_msg_csa(CSA_ARG(NULL) VARLSTCNT(6 + PERMGENDIAG_ARG_COUNT)
+				ERR_PERMGENFAIL, 4, RTS_ERROR_STRING("ipc resources"),
+				RTS_ERROR_STRING(udi->fn), PERMGENDIAG_ARGS(pdd));
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(6 + PERMGENDIAG_ARG_COUNT)
+				ERR_PERMGENFAIL, 4, RTS_ERROR_STRING("ipc resources"),
+				RTS_ERROR_STRING(udi->fn), PERMGENDIAG_ARGS(pdd));
+		}
 		assert((int)NUM_SRC_SEMS == (int)NUM_RECV_SEMS);
 		if (INVALID_SEMID == (udi->semid = init_sem_set_source(IPC_PRIVATE, NUM_SRC_SEMS, RWDALL | IPC_CREAT)))
 		{
@@ -392,6 +420,42 @@ void jnlpool_init(jnlpool_user pool_user, boolean_t gtmsource_startup, boolean_t
 			RELEASE_NEW_TMP_JNLPOOL(new_tmp_jnlpool, tmp_jnlpool, new_dummy_reg, jnlpool, save_jnlpool, gv_cur_region);
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_JNLPOOLSETUP, 0, ERR_TEXT, 2,
 				RTS_ERROR_LITERAL("Error creating journal pool semaphore"), save_errno);
+		}
+		/* Narrow semaphore permissions to match the replication instance file. */
+		semarg.buf = &semstat;
+		if (-1 == semctl(udi->semid, SOURCE_ID_SEM, IPC_STAT, semarg))
+		{
+			save_errno = errno;
+			remove_sem_set(SOURCE);
+			ftok_sem_release(tmp_jnlpool->jnlpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
+			RELEASE_NEW_TMP_JNLPOOL(new_tmp_jnlpool, tmp_jnlpool, new_dummy_reg, jnlpool, save_jnlpool, gv_cur_region);
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_JNLPOOLSETUP, 0, ERR_TEXT, 2,
+				RTS_ERROR_LITERAL("Error with jnlpool semctl IPC_STAT1"), save_errno);
+		}
+		need_set = FALSE;
+		if ((INVALID_UID != user_id) && (user_id != semstat.sem_perm.uid))
+		{
+			semstat.sem_perm.uid = user_id;
+			need_set = TRUE;
+		}
+		if ((INVALID_GID != group_id) && (group_id != semstat.sem_perm.gid))
+		{
+			semstat.sem_perm.gid = group_id;
+			need_set = TRUE;
+		}
+		if (semstat.sem_perm.mode != perm)
+		{
+			semstat.sem_perm.mode = perm;
+			need_set = TRUE;
+		}
+		if (need_set && (-1 == semctl(udi->semid, SOURCE_ID_SEM, IPC_SET, semarg)))
+		{
+			save_errno = errno;
+			remove_sem_set(SOURCE);
+			ftok_sem_release(tmp_jnlpool->jnlpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
+			RELEASE_NEW_TMP_JNLPOOL(new_tmp_jnlpool, tmp_jnlpool, new_dummy_reg, jnlpool, save_jnlpool, gv_cur_region);
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_JNLPOOLSETUP, 0, ERR_TEXT, 2,
+				RTS_ERROR_LITERAL("Error with jnlpool semctl IPC_SET"), save_errno);
 		}
 		/* Following will set semaphore SOURCE_ID_SEM value as GTM_ID. In case we have orphaned semaphore
 		 * for some reason, mupip rundown will be able to identify GTM semaphores checking the value and can remove.
@@ -417,7 +481,7 @@ void jnlpool_init(jnlpool_user pool_user, boolean_t gtmsource_startup, boolean_t
 			ftok_sem_release(tmp_jnlpool->jnlpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
 			RELEASE_NEW_TMP_JNLPOOL(new_tmp_jnlpool, tmp_jnlpool, new_dummy_reg, jnlpool, save_jnlpool, gv_cur_region);
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_JNLPOOLSETUP, 0, ERR_TEXT, 2,
-				RTS_ERROR_LITERAL("Error with jnlpool semctl IPC_STAT"), save_errno);
+				RTS_ERROR_LITERAL("Error with jnlpool semctl IPC_STAT2"), save_errno);
 		}
 		udi->gt_sem_ctime = semarg.buf->sem_ctime;
 	} else
@@ -561,7 +625,43 @@ void jnlpool_init(jnlpool_user pool_user, boolean_t gtmsource_startup, boolean_t
 			ftok_sem_release(tmp_jnlpool->jnlpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
 			RELEASE_NEW_TMP_JNLPOOL(new_tmp_jnlpool, tmp_jnlpool, new_dummy_reg, jnlpool, save_jnlpool, gv_cur_region);
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_JNLPOOLSETUP, 0, ERR_TEXT, 2,
-				RTS_ERROR_LITERAL("Error with jnlpool shmctl IPC_STAT"), save_errno);
+				RTS_ERROR_LITERAL("Error with jnlpool shmctl IPC_STAT1"), save_errno);
+		}
+		/* Narrow shared memory permissions to match the replication instance file. */
+		need_set = FALSE;
+		if ((INVALID_UID != user_id) && (user_id != shmstat.shm_perm.uid))
+		{
+			shmstat.shm_perm.uid = user_id;
+			need_set = TRUE;
+		}
+		if ((INVALID_GID != group_id) && (group_id != shmstat.shm_perm.gid))
+		{
+			shmstat.shm_perm.gid = group_id;
+			need_set = TRUE;
+		}
+		if (shmstat.shm_perm.mode != perm)
+		{
+			shmstat.shm_perm.mode = perm;
+			need_set = TRUE;
+		}
+		if (need_set && (-1 == shmctl(udi->shmid, IPC_SET, &shmstat)))
+		{
+			save_errno = errno;
+			DETACH_AND_REMOVE_SHM_AND_SEM(tmp_jnlpool);
+			ftok_sem_release(tmp_jnlpool->jnlpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
+			RELEASE_NEW_TMP_JNLPOOL(new_tmp_jnlpool, tmp_jnlpool, new_dummy_reg, jnlpool, save_jnlpool, gv_cur_region);
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_JNLPOOLSETUP, 0, ERR_TEXT, 2,
+				RTS_ERROR_LITERAL("Error with jnlpool shmctl IPC_SET"), save_errno);
+		}
+		/* IPC_SET changes shm_ctime; re-read to get the final value for storing as creation time. */
+		if (-1 == shmctl(udi->shmid, IPC_STAT, &shmstat))
+		{
+			save_errno = errno;
+			DETACH_AND_REMOVE_SHM_AND_SEM(tmp_jnlpool);
+			ftok_sem_release(tmp_jnlpool->jnlpool_dummy_reg, udi->counter_ftok_incremented, TRUE);
+			RELEASE_NEW_TMP_JNLPOOL(new_tmp_jnlpool, tmp_jnlpool, new_dummy_reg, jnlpool, save_jnlpool, gv_cur_region);
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_JNLPOOLSETUP, 0, ERR_TEXT, 2,
+				RTS_ERROR_LITERAL("Error with jnlpool shmctl IPC_STAT2"), save_errno);
 		}
 		udi->gt_shm_ctime = shmstat.shm_ctime;
 	}

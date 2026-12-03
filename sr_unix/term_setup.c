@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2021 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -22,10 +22,10 @@
 #include "compiler.h"
 
 
-GBLREF	boolean_t	ctrlc_on, hup_on;	/* TRUE in cenable mode; FALSE in nocenable mode */
-GBLREF	io_pair		io_std_device;		/* standard device */
-GBLREF	void		(*ctrlc_handler_ptr)();
-GBLREF	volatile int4	outofband;		/* enumerated event ID*/
+GBLREF	boolean_t		ctrlc_on, hup_on;	/* TRUE in cenable mode; FALSE in nocenable mode */
+GBLREF	io_pair			io_std_device;		/* standard device */
+GBLREF	gtm_siginfo_handler_t	ctrlc_handler_ptr;
+GBLREF	volatile int4		outofband;		/* enumerated event ID*/
 
 void  term_setup(boolean_t ctrlc_enable)
 {
@@ -47,7 +47,7 @@ void  term_setup(boolean_t ctrlc_enable)
 	{	/* if $PRINCIPAL, enable the hup_handler - similar to iop_hupenable code in iott_use.c */
 		sigemptyset(&act.sa_mask);
 		act.sa_flags = 0;
-		act.sa_handler = ctrlc_handler_ptr;
+		act.sa_sigaction = ctrlc_handler_ptr;
 		sigaction(SIGHUP, &act, 0);
 	}
 	for (event_type = 1; event_type < DEFERRED_EVENTS; event_type++)

@@ -105,7 +105,7 @@ GBLREF	trans_num		local_tn;
 GBLREF	int			merge_args;
 GBLREF	zwr_hash_table		*zwrhtab;
 #ifdef DEBUG
-GBLREF	ch_ret_type		(*ch_at_trigger_init)();
+GBLREF	ch_fptr_type		ch_at_trigger_init;
 GBLREF	boolean_t		donot_INVOKE_MUMTSTART;
 /* For debugging purposes - since a stack unroll does not let us see past the current GTM invocation, knowing
  * what these parms are can be the determining factor in debugging an issue -- knowing what gtm_trigger() is

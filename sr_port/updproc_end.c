@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2018 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -65,7 +65,7 @@ GBLREF	recvpool_addrs		recvpool;
 GBLREF  gld_dbname_list		*upd_db_files;
 GBLREF	int		        pool_init;
 GBLREF	jnlpool_addrs_ptr_t     jnlpool;
-GBLREF	void                    (*call_on_signal)();
+GBLREF	void                    (*call_on_signal)(int);
 GBLREF	FILE			*updproc_log_fp;
 
 void  updproc_stop(boolean_t exit)
@@ -128,7 +128,7 @@ void  updproc_stop(boolean_t exit)
 	return;
 }
 
-void updproc_sigstop(void)
+void updproc_sigstop(int sig)
 {
 	updproc_stop(FALSE);
 	return;

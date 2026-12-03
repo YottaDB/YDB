@@ -63,8 +63,9 @@
 /* Count of arguments the TPRETRY error will make available for tp_restart to use */
 #define TPRESTART_ARG_CNT 6
 
-typedef void	ch_ret_type;
-typedef int	ch_arg_type;
+typedef void		ch_ret_type;
+typedef int		ch_arg_type;
+typedef ch_ret_type	(*ch_fptr_type)(ch_arg_type arg);
 
 /* Note that the condition_handler structure layout is relied upon by assembly code (see chnd_size, chnd_* in error.si).
  * Any changes here need corresponding changes in error.si.
@@ -434,8 +435,8 @@ MBSTART {													\
 					GBLREF	boolean_t		ok_to_UNWIND_in_exit_handling;				\
 					GBLREF	volatile boolean_t	in_wcs_recover;						\
 					GBLREF	uint4			dollar_tlevel;						\
-					GBLREF	ch_ret_type		(*t_ch_fnptr)();      /* Function pointer to t_ch */	\
-					GBLREF	ch_ret_type		(*dbinit_ch_fnptr)();/* Function pointer to dbinit_ch */\
+					GBLREF	ch_fptr_type		t_ch_fnptr;      	/* Function pointer to t_ch */	\
+					GBLREF	ch_fptr_type		dbinit_ch_fnptr;	/* Function pointer to dbinit_ch */\
 					DEBUG_ONLY(GBLREF 	unsigned int		count_prohibit_longjmp;)		\
 																\
 					intrpt_state_t			prev_intrpt_state;					\
@@ -571,7 +572,7 @@ unsigned char *set_zstatus(mstr *src, int max_len, int arg, unsigned char **ctxt
 #define SEND_CALLERID(callee) send_msg_csa(CSA_ARG(NULL) VARLSTCNT(5) ERR_CALLERID, 3, LEN_AND_STR((callee)), caller_id(1));
 #define UNIX_EXIT_STATUS_MASK	0xFF
 
-void err_init(void (*x)());
+void err_init(ch_fptr_type x);
 void condstk_expand(void);
 void gtm_dump(void);
 void gtm_dump_core(void);

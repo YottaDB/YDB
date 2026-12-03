@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2021 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -22,7 +22,7 @@
 #include "have_crit.h"
 #include "deferred_events_queue.h"
 
-void ctrlc_handler(int sig)
+void ctrlc_handler(int sig, siginfo_t *info, void *context)
 {
 	int4     ob_char;
 	int	 save_errno;

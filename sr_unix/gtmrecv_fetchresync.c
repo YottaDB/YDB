@@ -453,7 +453,6 @@ int gtmrecv_fetchresync(int port, seq_num *resync_seqno, seq_num max_reg_seqno)
 				assert(MIN_REPL_MSGLEN < msg.len);
 				assert(remote_side->endianness_known);
 interactlabel:
-				/* UUID: 02308fc0-5e33-4d44-a03c-07737636040d */
 				if ((msg.len > SIZEOF(logfile_msg)) || (msg.len < MIN_REPL_MSGLEN))
 				{
 					repl_log(stdout, TRUE, TRUE, "Invalid replication update message length (%u) expected a value between"

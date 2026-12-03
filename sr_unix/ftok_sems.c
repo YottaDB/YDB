@@ -104,13 +104,13 @@ MBSTART {														\
 } MBEND
 
 boolean_t ftok_sem_get2(gd_region *reg, boolean_t *stacktrace_time, boolean_t *timedout, semwait_status_t *retstat,
-			boolean_t *bypass, boolean_t *ftok_counter_halted, boolean_t incr_cnt)
+			boolean_t *bypass, boolean_t *ftok_counter_halted, boolean_t incr_cnt, int perm, int uid, int gid)
 {
 	boolean_t	immediate = FALSE;
 	int		project_id = GTM_ID;
 
 	return ftok_sem_get_common(reg, incr_cnt, project_id, immediate, stacktrace_time, timedout, retstat, bypass,
-					ftok_counter_halted);
+					ftok_counter_halted, perm, uid, gid);
 }
 
 /*
@@ -150,7 +150,7 @@ boolean_t ftok_sem_get(gd_region *reg, boolean_t incr_cnt, int project_id, boole
 	semop_wait_time = !IS_DSE_IMAGE ? MAX_SEM_WT : MAX_SEM_DSE_WT;
 	TIMEOUT_INIT(sem_timeout, semop_wait_time);
 	result = ftok_sem_get_common(reg, incr_cnt, project_id, immediate, &stacktrace_time, &sem_timeout, &retstat, &bypass,
-						ftok_counter_halted);
+						ftok_counter_halted, 0, 0, 0);
 	TIMEOUT_DONE(sem_timeout);
 	assert(!bypass);
 	if (!result)

@@ -1124,7 +1124,8 @@ int db_init(gd_region *reg, boolean_t ok_to_bypass, boolean_t return_file_errs)
 		 * assumption. If we turn out to be wrong, we error out.
 		 */
 		bypassed_ftok = ok_to_bypass;
-		if (!ftok_sem_get2(reg, sem_stacktrace_timep, sem_timedoutp, &retstat, &bypassed_ftok, &ftok_counter_halted, TRUE))
+		if (!ftok_sem_get2(reg, sem_stacktrace_timep, sem_timedoutp, &retstat, &bypassed_ftok, &ftok_counter_halted,
+			TRUE, perm, user_id, group_id))
 		{
 			if (IS_AUTODB_REG(reg))
 			{
@@ -1199,7 +1200,7 @@ int db_init(gd_region *reg, boolean_t ok_to_bypass, boolean_t return_file_errs)
 						START_SEM_TIMERS(sem_stacktrace_time, sem_timedout, max_hrtbt_delta);
 					}
 					if (!ftok_sem_get2(reg, sem_stacktrace_timep, sem_timedoutp, &retstat, &bypassed_ftok,
-								&dummy_ftok_counter_halted, FALSE))
+								&dummy_ftok_counter_halted, FALSE, perm, user_id, group_id))
 					{
 						RETURN_IF_ERROR(return_file_errs, DB_UNKNOWN_SEMERR, indefinite_wait,
 								sem_stacktrace_time, sem_timedout);
@@ -1325,7 +1326,7 @@ int db_init(gd_region *reg, boolean_t ok_to_bypass, boolean_t return_file_errs)
 				 * Hence FALSE as last parameter.
 				 */
 				if (!ftok_sem_get2(reg, sem_stacktrace_timep, sem_timedoutp, &retstat, &bypassed_ftok,
-									&dummy_ftok_counter_halted, FALSE))
+									&dummy_ftok_counter_halted, FALSE, perm, user_id, group_id))
 					ISSUE_SEMWAIT_ERROR((&retstat), reg, udi, "ftok");
 				assert(ok_to_bypass || !bypassed_ftok);
 				assert(!udi->counter_ftok_incremented);
@@ -1754,7 +1755,8 @@ int db_init(gd_region *reg, boolean_t ok_to_bypass, boolean_t return_file_errs)
 		dbsecspc(reg, tsd, &sec_size); 	/* Find db segment size */
 		/* Create new shared memory using IPC_PRIVATE. System guarantees a unique id */
 		GTM_WHITE_BOX_TEST(WBTEST_FAIL_ON_SHMGET, sec_size, GTM_UINT64_MAX);
-		if (-1 == (status_l = udi->shmid = gtm_shmget(IPC_PRIVATE, sec_size, RWDALL | IPC_CREAT, TRUE,
+		/* 3d005f9d-889b-410c-bc9b-361c7be2da77 */
+		if (-1 == (status_l = udi->shmid = gtm_shmget(IPC_PRIVATE, sec_size, perm | IPC_CREAT, TRUE,
 									DATABASE_FILE, (char*)reg->dyn.addr->fname)))
 		{
 			udi->shmid = (int)INVALID_SHMID;

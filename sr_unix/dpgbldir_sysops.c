@@ -141,18 +141,18 @@ bool comp_gd_addr(gd_addr *gd_ptr, file_pointer *file_ptr)
 	return is_gdid_stat_identical(gd_ptr->id, &buf);
 }
 
-void fill_gd_addr_id(gd_addr *gd_ptr, file_pointer *file_ptr)
+int fill_gd_addr_id(gd_addr *gd_ptr, file_pointer *file_ptr)
 {
-	int fstat_res;
-	struct stat buf;
+	int	fstat_res;
+	struct	stat buf;
 
-	gd_ptr->id = (gd_id *)malloc(SIZEOF(gd_id));
 	FSTAT_FILE(file_ptr->fd, &buf, fstat_res);
-	if (-1 == fstat_res)
-		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(9) ERR_ZGBLDIRACC, 6, file_ptr->v.len, file_ptr->v.addr,
-			LEN_AND_LIT(""), LEN_AND_LIT(""), errno);
-	set_gdid_from_stat(gd_ptr->id, &buf);
-	return;
+	if (0 == fstat_res)
+	{
+		gd_ptr->id = (gd_id *)malloc(sizeof(gd_id));
+		set_gdid_from_stat(gd_ptr->id, &buf);
+	}
+	return fstat_res;
 }
 void close_gd_file(file_pointer *file_ptr)
 {

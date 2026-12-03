@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2025 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -89,7 +89,7 @@ GBLREF	int			gtmsource_sock_fd;
 GBLREF	int			gtmsource_log_fd;
 GBLREF	FILE			*gtmsource_log_fp;
 GBLREF	gd_addr			*gd_header;
-GBLREF	void			(*call_on_signal)();
+GBLREF	void			(*call_on_signal)(int);
 GBLREF	seq_num			gtmsource_save_read_jnl_seqno, seq_num_zero;
 GBLREF	gd_region		*gv_cur_region;
 GBLREF	sgmnt_addrs		*cs_addrs;

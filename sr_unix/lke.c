@@ -78,7 +78,7 @@ GBLREF void			(*func)(void);
 GBLREF spdesc			rts_stringpool, stringpool;
 GBLREF char			cli_err_str[];
 GBLREF CLI_ENTRY		lke_cmd_ary[];
-GBLREF ch_ret_type		(*stpgc_ch)();			/* Function pointer to stp_gcol_ch */
+GBLREF ch_fptr_type		stpgc_ch;			/* Function pointer to stp_gcol_ch */
 GBLREF void 			(*primary_exit_handler)(void);
 GBLDEF CLI_ENTRY		*cmd_ary = &lke_cmd_ary[0];	/* Define cmd_ary to be the LKE specific cmd table */
 GBLREF IN_PARMS			*cli_lex_in_ptr;

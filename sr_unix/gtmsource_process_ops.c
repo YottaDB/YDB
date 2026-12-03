@@ -493,7 +493,6 @@ int gtmsource_recv_restart(seq_num *recvd_jnl_seqno, int *msg_type, int *start_f
 			assert(remote_side->endianness_known);
 			assert(REPL_PROTO_VER_REMOTE_LOGPATH <= remote_side->proto_ver);
 			assert(-1 != *msg_type);
-			/* UUID: 41b0b085-6269-4ddc-b738-51d047393df5 */
 			if (WBTEST_ENABLED(WBTEST_LENGTHEN_MSG))
 				msg.len = (1 < gtm_white_box_test_case_count) ? (SIZEOF(logfile_msg) + 1) : 1;
 			if ((msg.len > SIZEOF(logfile_msg)) || (msg.len < MIN_REPL_MSGLEN))

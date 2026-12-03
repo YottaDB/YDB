@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2018 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -12,7 +12,10 @@
 #ifndef SIG_INIT_H_INCLUDED
 #define SIG_INIT_H_INCLUDED
 
-void	sig_init(void (*signal_handler)(), void (*ctrlc_handler)(), void (*suspsig_handler)(), void (*continue_handler)());
-void	null_handler(int sig);
+#include "gtm_signal.h"
+
+void	sig_init(gtm_siginfo_handler_t signal_handler, gtm_siginfo_handler_t ctrlc_handler,
+			gtm_siginfo_handler_t suspsig_handler, gtm_siginfo_handler_t continue_handler);
+void	null_handler(int sig, siginfo_t *info, void *context);
 
 #endif

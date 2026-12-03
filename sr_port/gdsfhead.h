@@ -5486,7 +5486,7 @@ freeze_status	region_freeze_post(gd_region *region);
 void		rel_crit(gd_region *reg);
 void		rel_lock(gd_region *reg);
 boolean_t	wcs_verify(gd_region *reg, boolean_t expect_damage, boolean_t caller_is_wcs_recover);
-void		wcs_stale(TID tid, int4 hd_len, gd_region **region);
+void		wcs_stale(TID tid, int4 hd_len, void *region_vp);	/* Passed gd_region **region */
 
 void bmm_init(sgmnt_data_ptr_t csd);
 block_id bmm_find_free(block_id hint, uchar_ptr_t base_addr, block_id total_bits);

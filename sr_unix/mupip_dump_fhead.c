@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2022 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -37,6 +37,9 @@
 #include "gtm_stdlib.h"
 #include "wcs_flu.h"
 #include "mdq.h"
+#include "is_valid_regname.h"
+#include "gtm_unistd.h"
+#include "op.h"
 
 GBLREF char			gtm_dist[GTM_PATH_MAX];
 GBLREF boolean_t		gtm_dist_ok_to_use;
@@ -59,6 +62,7 @@ int4 dumpfhead(int len, unsigned char *filepath);
 void mupip_dump_fhead(void)
 {
 	int4		status;
+	boolean_t	region = FALSE, had_no_value;
 	tp_region	*rptr;
 	unsigned char	file[GTM_PATH_MAX];
 	unsigned short	file_len = GTM_PATH_MAX - 1;
@@ -69,11 +73,14 @@ void mupip_dump_fhead(void)
 	/* Verify gtm_dist, and make sure there is a parameter. */
 	if (!gtm_dist_ok_to_use)
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(3) ERR_GTMDISTUNVERIF, 4, LEN_AND_STR(gtm_dist));
-	if (CLI_PRESENT == cli_present("REGION"))
+	had_no_value = (NULL == TAREF1(parm_ary, 0));
+	if ((CLI_PRESENT != cli_present("REGION")) && (CLI_PRESENT != cli_present("FILE")))
+		region = is_valid_regname("WHAT");
+	if ((CLI_PRESENT == cli_present("REGION")) || region)
 	{	/* region */
 		status = SS_NORMAL;
 		gvinit();
-		mu_getlst("WHAT", SIZEOF(tp_region));
+		mu_getlst(WHATREG, SIZEOF(tp_region));
 		if (!grlist)
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_DBNOREGION);
 		dqloop(usr_spec_regions, que, region_que_entry)
@@ -118,9 +125,11 @@ void mupip_dump_fhead(void)
 		mupip_exit(status == SS_NORMAL ? status : ERR_MUNOFINISH);
 	} else
 	{	/* we default to file if neither -file nor -region could be found */
-		if (!cli_get_str("WHAT", (char *) file, (unsigned short *) &file_len))
+		if (!cli_get_str(WHATFILE, (char *) file, (unsigned short *) &file_len))
 			mupip_exit(ERR_MUPCLIERR);
 		file[file_len] = '\0';     /* Null terminate */
+		if (!isatty(0) && had_no_value)
+			op_wteol(1);
 		mupip_exit(dumpfhead(file_len, file));
 	}
 }

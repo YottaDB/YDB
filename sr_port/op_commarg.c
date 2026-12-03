@@ -31,8 +31,8 @@
 #include "lv_val.h"
 #include "xpelerrpre_inline.h"
 
-#define INDIR(a, b, c) b
-GBLDEF int (*indir_fcn[])() = {
+#define INDIR(a, b, c) (indir_fptr_void_t)b
+GBLDEF indir_fptr_void_t indir_fcn[] = {
 #include "indir.h"	/* BYPASSOK */
 };
 
@@ -179,7 +179,7 @@ void	op_commarg(mval *v, unsigned char argcode)
 		for (;;)
 		{
 			ASSERT_INDIR_FUNCTION_VOID(argcode);
-			if (EXPR_FAIL == (rval = (*(indir_fptr_void_t)(indir_fcn[argcode]))()))	/* NOTE assignment */
+			if (EXPR_FAIL == (rval = (*(indir_fcn[argcode]))()))	/* NOTE assignment */
 				break;
 			if (TK_EOL == TREF(window_token))
 				break;

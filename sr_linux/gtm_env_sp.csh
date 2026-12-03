@@ -153,8 +153,10 @@ if ( $?gtm_version_change == "1" ) then
 			setenv  gt_cc_options_common    "$gt_cc_options_common -std=c99 "
 		else if ( $cc_ver_major < 8 ) then
 			setenv  gt_cc_options_common    "$gt_cc_options_common -std=c11 "
-		else
+		else if ( $cc_ver_major < 14 ) then
 			setenv  gt_cc_options_common    "$gt_cc_options_common -std=c17 "
+		else
+			setenv  gt_cc_options_common    "$gt_cc_options_common -std=c23 "
 		endif
 	endif
 

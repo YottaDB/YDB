@@ -96,7 +96,13 @@ THREADGBLDEF(fetch_control,			fetch_ctrl)			/* structure for managing lvn fetche
 /* Database */
 THREADGBLDEF(dbinit_max_delta_secs,		uint4)				/* max time before we bail out in db_init */
 THREADGBLDEF(dollar_zmaxtptime, 		int4)				/* tp timeout in milliseconds */
-THREADGBLDEF(tptimeout_grace_periods,		int4)				/* grace periods for not crit transactions */
+THREADGBLDEF(gtm_ftok_mode, 			int)				/* Really gtm_ftok_mode_type, but gtm_pcat !likes */
+										/* Controls sanity checks on ftok semaphore set */
+THREADGBLDEF(tp_deadline,			ABS_TIME)			/* tp timout deadline */
+THREADGBLDEF(tptimeout_intervals,		int4)				/* number of intervals used toward ZMAXTPTIME */
+THREADGBLDEF(tptime_intervals_left,		int4)				/* remaining intervals in MAXTPTIME */
+THREADGBLAR1DEF(tstart_buff,		unsigned char *, MAX_ENTRYREF_LEN)	/* place to put original TSTART location */
+THREADGBLAR1DEF(tspos_buff,		unsigned char *, MAX_ENTRYREF_LEN)	/* place to put last TSTART location */
 THREADGBLAR1DEF(save_xfer_root,		save_xfer_entry, DEFERRED_EVENTS)	/* array of deferred events with the zeroth
 										 * acting as the root of a queue identified by the
 										 * _ptr item immediately following
@@ -253,6 +259,7 @@ THREADGBLDEF(collseq_list,			collseq *)			/* list of pointers to currently mappe
 										 * algorithms - since this seems only used in
 										 * collseq.c -seems more like a STATICDEF */
 THREADGBLFPTR(create_fatal_error_zshow_dmp_fptr, void, 		(int4))		/* Fptr for gtm_fatal_error* zshow dmp routine */
+THREADGBLDEF(logtag_value,			mstr)				/* VIEW "LOGTAG":value; see gtm_threadgbl_init */
 THREADGBLDEF(disable_sigcont,			boolean_t)			/* indicates whether the SIGCONT signal
 										 * is allowed internally */
 THREADGBLDEF(dollar_zcompile,			mstr)				/* compiler qualifiers */
@@ -401,6 +408,7 @@ THREADGBLAR1DEF(prombuf,			char,	(MAX_MIDENT_LEN + 1))	/* The prompt buffer size
 										 * commonly used UTF8 characters only occupy up
 										 * to 3 bytes, the buffer would at least
 										 * accommodate 10 UTF8 characters in a prompt */
+THREADGBLAR1DEF(logtag_buff,			char,	sizeof(mident_fixed))	/* logtag buffer; see gtm_threadgbl_init */
 THREADGBLAR1DEF(tmp_object_file_name,		char,	GTM_PATH_MAX)		/* Hold temporary object name across routines */
 THREADGBLAR1DEF(tp_restart_failhist_arry,	char,	FAIL_HIST_ARRAY_SIZE)	/* tp_restart dbg storage of restart history */
 #ifdef UTF8_SUPPORTED

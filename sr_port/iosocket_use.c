@@ -17,6 +17,7 @@
 #include "gtm_socket.h"
 #include "gtm_unistd.h"
 #include "gtm_iconv.h"
+#include "gtm_signal.h"
 #include "gtm_stdio.h"
 #include "gtm_string.h"
 
@@ -44,7 +45,7 @@ GBLREF	io_pair			io_curr_device, io_std_device;
 GBLREF	spdesc			stringpool;
 GBLREF	UConverter  		*chset_desc[];
 GBLREF	volatile boolean_t	dollar_zininterrupt;
-GBLREF	void			(*ctrlc_handler_ptr)();
+GBLREF	gtm_siginfo_handler_t	ctrlc_handler_ptr;
 
 LITREF	nametabent		filter_names[];
 LITREF	unsigned char		filter_index[27];
@@ -133,7 +134,7 @@ void	iosocket_use(io_desc *iod, mval *pp)
 	 */
 	if (iop_eol != *(pp->str.addr + p_offset))
 	{	/* Parameters were specified */
-		if (dsocketptr->mupintr)
+		if (iod->mupintr)
 		{	/* And if we are in $zinterrupt code this is not allowed */
 			if (dollar_zininterrupt)
 				RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_ZINTRECURSEIO);
@@ -141,11 +142,11 @@ void	iosocket_use(io_desc *iod, mval *pp)
 			 * so clear its restartability.
 			 */
 			io_find_mvstent(iod, TRUE);
-			dsocketptr->mupintr = FALSE;
+			iod->mupintr = FALSE;
 		}
-	} else if (dsocketptr->mupintr && !dollar_zininterrupt)
+	} else if (iod->mupintr && !dollar_zininterrupt)
 	{	/* The interrupted read was not properly resumed so clear it now */
-		dsocketptr->mupintr = FALSE;
+		iod->mupintr = FALSE;
 		dsocketptr->sock_save_state.who_saved = sockwhich_invalid;
 		io_find_mvstent(iod, TRUE);
 	}
@@ -386,7 +387,7 @@ void	iosocket_use(io_desc *iod, mval *pp)
 					{	/* socket is principal device */
 						sigemptyset(&act.sa_mask);
 						act.sa_flags = 0;
-						act.sa_handler = ctrlc_handler_ptr;
+						act.sa_sigaction = ctrlc_handler_ptr;
 						sigaction(SIGHUP, &act, 0);
 						hup_on = TRUE;
 					}
@@ -771,10 +772,15 @@ void	iosocket_use(io_desc *iod, mval *pp)
 			}
 			curr_socketptr->options_state.rcvbuf |= SOCKOPTIONS_USER;
 		}
+		/* 
+		 * curr_socketptr is a shallow copy of the live socket (see comment above), so pass freesocket=FALSE.
+		 * iosocket_setsockopt reports the error under IOERROR=TRAP without freeing shared storage; on a
+		 * returned (NOTRAP) failure free only this copy, since SOCKET_FREE would deep-free that shared storage.
+		 */
 		if (0 != (SOCKOPTIONS_PENDING & curr_socketptr->options_state.sndbuf))
 		{
-			if (-1 == iosocket_setsockopt(curr_socketptr, "SO_SNDBUF", SO_SNDBUF, SOL_SOCKET, &curr_socketptr->iobfsize,
-					sizeof(curr_socketptr->iobfsize), TRUE))
+			if (!iosocket_setsockopt(curr_socketptr, "SO_SNDBUF", SO_SNDBUF, SOL_SOCKET,
+					&curr_socketptr->iobfsize, SIZEOF(curr_socketptr->iobfsize), FALSE))
 			{
 				assert(curr_socketptr != socketptr);	/* since not create new socket */
 				if (0 < delimiter_len)		/* new delimiters */
@@ -789,7 +795,11 @@ void	iosocket_use(io_desc *iod, mval *pp)
 			|| (SOCKOPTIONS_PENDING & curr_socketptr->options_state.cnt)
 			|| (SOCKOPTIONS_PENDING & curr_socketptr->options_state.intvl)))
 		{	/* options specified and pending keepalive related value to apply */
-			if (!iosocket_tcp_keepalive(curr_socketptr, SOCKOPTIONS_FROM_STRUCT, "USE", TRUE))
+			/* 
+			 * Pass freesocket=FALSE so iosocket_tcp_keepalive does not SOCKET_FREE the shallow copy;
+			 * free only this copy here as SOCKET_FREE would free storage used by the existing socket.
+			 */
+			if (!iosocket_tcp_keepalive(curr_socketptr, SOCKOPTIONS_FROM_STRUCT, "USE", FALSE))
 			{
 				assert(curr_socketptr != socketptr);	/* since not create new socket */
 				if (0 < delimiter_len)		/* new delimiters */

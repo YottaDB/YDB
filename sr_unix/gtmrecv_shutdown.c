@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2006-2024 Fidelity National Information	*
+ * Copyright (c) 2006-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -56,7 +56,7 @@ GBLREF	int			recvpool_shmid;
 GBLREF	gtmrecv_options_t	gtmrecv_options;
 GBLREF	boolean_t		is_rcvr_server;
 GBLREF	int			gtmrecv_srv_count;
-GBLREF	void			(*call_on_signal)();
+GBLREF	void			(*call_on_signal)(int);
 GBLREF	boolean_t		holds_sem[NUM_SEM_SETS][NUM_SRC_SEMS];
 
 error_def(ERR_RECVPOOLSETUP);
@@ -220,7 +220,7 @@ static void gtmrecv_stop(boolean_t exit)
 	return;
 }
 
-void gtmrecv_sigstop(void)
+void gtmrecv_sigstop(int sig)
 {
 	if (is_rcvr_server)
 		gtmrecv_stop(FALSE);

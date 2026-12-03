@@ -109,6 +109,15 @@ int     mu_rndwn_replpool2(replpool_identifier *replpool_id, repl_inst_hdr_ptr_t
 	assert(0 == offsetof(jnlpool_ctl_struct, jnlpool_id));
 	assert(0 == offsetof(recvpool_ctl_struct, recvpool_id));
 	memcpy(replpool_id, start_addr, SIZEOF(replpool_identifier));
+	/* 
+	 * This memcpy re-copies the raw (untrusted) shared memory over the struct that was already
+	 * sanitized by validate_replpool_shm_entry, so the string fields must be NUL-terminated again
+	 * before they reach strlen/open/SNPRINTF below (LEN_AND_STR of now_running/instfilename) or in
+	 * mu_rndwn_repl_instance. Any local user can create a matching IPC_PRIVATE segment, so the
+	 * contents cannot be trusted. Mirrors the guard in validate_replpool_shm_entry/validate_db_shm_entry.
+	 */
+	replpool_id->instfilename[MAX_FN_LEN] = '\0';
+	replpool_id->now_running[MAX_REL_NAME - 1] = '\0';
 	if (memcmp(replpool_id->label, GDS_RPL_LABEL, GDS_LABEL_SZ - 1))
 	{
 		if (!memcmp(replpool_id->label, GDS_RPL_LABEL, GDS_LABEL_SZ - 3))

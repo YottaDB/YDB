@@ -206,7 +206,7 @@ int	iosocket_readfl(mval *v, int4 width, int4 msec_timeout)
 	one_read_done = FALSE;
 	zint_restart = FALSE;
 	/* Check if new or resumed read */
-	if (dsocketptr->mupintr)
+	if (iod->mupintr || iod->ztimeout)
 	{	/* We have a pending read restart of some sort */
 		assertpro(sockwhich_invalid != sockintr->who_saved);	/* Interrupt should never have an invalid save state */
 		/* Check we aren't recursing on this device */
@@ -214,7 +214,7 @@ int	iosocket_readfl(mval *v, int4 width, int4 msec_timeout)
 			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(1) ERR_ZINTRECURSEIO);
                 assertpro(sockwhich_readfl == sockintr->who_saved);	/* ZINTRECURSEIO should have caught */
 		DBGSOCK((stdout, "socrfl: *#*#*#*#*#*#*#  Restarted interrupted read\n"));
-		dsocketptr->mupintr = FALSE;
+		iod->mupintr = iod->ztimeout = FALSE;
 		sockintr->who_saved = sockwhich_invalid;
 		mv_zintdev = io_find_mvstent(iod, FALSE);
 		assert(mv_zintdev);
@@ -860,7 +860,10 @@ int	iosocket_readfl(mval *v, int4 width, int4 msec_timeout)
 		sockintr->max_bufflen = max_bufflen;
 		sockintr->bytes_read = bytes_read;
 		sockintr->chars_read = chars_read;
-		dsocketptr->mupintr = TRUE;
+		if (ztimeout == outofband)
+			iod->ztimeout = TRUE;		/* ZTIMEOUT interrupt generated internally by the program */
+		else
+			iod->mupintr = TRUE;		/* MUPIP interrupt triggered by an external actor */
 		stringpool.free += bytes_read;	/* Don't step on our parade in the interrupt */
 		socketus_interruptus++;
 		DBGSOCK((stdout, "socrfl: .. mv_stent: bytes_read: %d  chars_read: %d  max_bufflen: %d  "

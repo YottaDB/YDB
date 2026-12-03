@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2001-2023 Fidelity National Information	*
+ * Copyright (c) 2001-2026 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
  *	This source code contains the intellectual property	*
@@ -50,7 +50,7 @@ GBLREF	uint4		is_updhelper;
 GBLREF	boolean_t	is_updproc;
 #endif
 
-void jnl_file_close_timer(void)
+void jnl_file_close_timer(TID tid, int4 hd_len, void *context)
 {
 	boolean_t		do_timer_restart = FALSE;
 	gd_addr			*addr_ptr;

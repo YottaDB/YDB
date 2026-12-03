@@ -33,6 +33,7 @@
 #include "gtmmsg.h"
 #include "wbox_test_init.h"
 #include "gtmcrypt.h"
+#include "is_valid_regname.h"
 
 #define MSGBUF_SIZE 256
 
@@ -66,9 +67,9 @@ boolean_t mu_int_init(void)
 	mu_gv_cur_reg_init();	/* Creates a dummy segment with seg->asyncio FALSE so no DIO alignment issues to worry about
 				 * in the FC_OPEN/FC_READ below
 				 */
-	/* get filename */
 	gv_cur_region->dyn.addr->fname_len = SIZEOF(gv_cur_region->dyn.addr->fname);
-	if (!cli_get_str("WHAT", (char *)gv_cur_region->dyn.addr->fname, &gv_cur_region->dyn.addr->fname_len))
+	if (!cli_get_str(WHATFILE,
+			(char *)gv_cur_region->dyn.addr->fname, &gv_cur_region->dyn.addr->fname_len))
 		mupip_exit(ERR_MUNODBNAME);
 	if (!STANDALONE(gv_cur_region))
 	{

@@ -1,6 +1,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;								;
-; Copyright (c) 1988-2019 Fidelity National Information		;
+; Copyright (c) 1988-2026 Fidelity National Information		;
 ; Services, Inc. and/or its subsidiaries. All rights reserved.	;
 ;								;
 ;	This source code contains the intellectual property	;
@@ -86,6 +86,7 @@ noopen	. write !,$piece($ZS,",",2,999),!
 	quit
 work	set %ZR="",r=$zsearch("__")
 	if outd,$principal'=%ZD do
+	. open %ZD:(newversion:block=2048:record=2044:exception="goto noopen"):0
 	. use %ZD
 	. write $zdate($h,"DD-MON-YEAR 24:60:SS"),!
 	. write "Routine ",$select(%ZC:"Change",1:"Search for")," Every occurrence of:",!,">",%ZF,"<",!
@@ -131,7 +132,7 @@ scan(r)	new wrotezr
 	. write $piece(x,%ZF,h)
 	. write:'gtmvt !,rl
 	quit
-reof	if fnd set cnt2=cnt2+fnd,cnt3=cnt3+1 if %ZC close o:(DELETE),tf:(RENAME=r)
+reof	if fnd set cnt2=cnt2+fnd,cnt3=cnt3+1 if %ZC close o,tf:(REPLACE=r)
 	else  close o close:%ZC tf:(DELETE)
 	; warning - fall-through
 rnoopen	write:$zstatus'["EOF" !,$piece($zs,",",2,999),!,o

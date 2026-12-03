@@ -28,7 +28,7 @@ foreach(lang ${languages})
 endforeach()
 
 # Defaults
-set(version V7.2-001)
+set(version V7.2-002)
 if("${version}" STREQUAL "")
         set(version V9.9-0)
 endif()
@@ -49,8 +49,7 @@ if(GTM_ENABLE_DEBUG)
 endif()
 
 if ( CMAKE_COMPILER_IS_GNUCC )
-    string(APPEND CMAKE_C_FLAGS " -std=c99"
-				" -Wmissing-prototypes -Wreturn-type -Wpointer-sign"
+    string(APPEND CMAKE_C_FLAGS " -Wmissing-prototypes -Wreturn-type -Wpointer-sign"
 				" -Wimplicit -Wall -Wno-unused-value -Wno-unused-function"
 				" -Wno-unused-variable"
 				" -Wno-unused-but-set-variable"
@@ -62,7 +61,17 @@ if ( CMAKE_COMPILER_IS_GNUCC )
     #string(APPEND CMAKE_C_FLAGS " -Wstrict-overflow=5")
     if(CMAKE_C_COMPILER_VERSION VERSION_GREATER 4.8.5)
       string(APPEND CMAKE_C_FLAGS " -Wno-unused-result")
+      if(CMAKE_C_COMPILER_VERSION VERSION_LESS 8)
+        string(APPEND CMAKE_C_FLAGS " -std=c11")
+      else()
+	if(CMAKE_C_COMPILER_VERSION VERSION_LESS 14)
+	  string(APPEND CMAKE_C_FLAGS " -std=c17")
+	else()
+	  string(APPEND CMAKE_C_FLAGS " -std=c23")
+	endif()
+      endif()
     else()
+      string(APPEND CMAKE_C_FLAGS " -std=c99")
       string(APPEND CMAKE_C_FLAGS " -Wno-strict-aliasing")
       if(CMAKE_C_COMPILER_VERSION VERSION_GREATER 4.4.7)
         string(APPEND CMAKE_C_FLAGS " -Wno-maybe-uninitialized")
