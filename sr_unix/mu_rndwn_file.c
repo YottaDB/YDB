@@ -333,7 +333,8 @@ boolean_t mu_rndwn_file(gd_region *reg, boolean_t standalone)
 	boolean_t		glob_sec_init, db_shm_in_sync, remove_shmid, remove_mlk_shmid, ftok_counter_halted;
 	boolean_t		crypt_warning, do_crypt_init, need_statsdb_rundown;
 	boolean_t		baseDBrundown_status, statsDBrundown_status;
-	sgmnt_data_ptr_t	csd, tsd = NULL;
+	sgmnt_data_ptr_t	buff_csd, csd, tsd = NULL;
+	sgmnt_data		csd_copy;
 	sgmnt_addrs		*csa;
 	jnl_private_control	*jpc;
 	struct sembuf		sop[4], *sopptr;
@@ -1464,9 +1465,48 @@ boolean_t mu_rndwn_file(gd_region *reg, boolean_t standalone)
 		 * OVERRIDE qualifier with RUNDOWN before GT.M could again be used to access the database.
 		 */
 		if (wcs_flu_success)
-		{	/* Note: At this point we have write permission */
-			memset(csd->machine_name, 0, MAX_MCNAMELEN);
-			RESET_SHMID_CTIME(csd);
+		{	/* Note: At this point we have write permission. If "db_shm_in_sync" is TRUE, csd points to
+			 * shared memory. Reset the fields below in a private copy of the file header and not in shared
+			 * memory. This process can get killed before writing the file header (for example while
+			 * DB_LSEEKWRITE waits for an instance freeze to be lifted). The shared memory then still
+			 * exists, and the next process that attaches the shared memory uses the file header there and
+			 * can flush that file header to the database file. So the shared memory must keep the valid
+			 * shmid and semid until the shared memory is removed. The copy holds only the "sgmnt_data" part
+			 * of the file header and is on the stack, or, if the database file is opened with O_DIRECT, in
+			 * "dio_hdr_buff" (see "gtm_threadgbl_defs.h"), so that no heap memory is allocated (no
+			 * malloc()). The master map that follows is written first, from shared memory, which is already
+			 * aligned for O_DIRECT.
+			 */
+			if (db_shm_in_sync)
+			{
+				if (SGMNT_HDR_LEN < csd_size)
+				{
+					DB_LSEEKWRITE(csa, udi, udi->fn, udi->fd, (off_t)SGMNT_HDR_LEN,
+						(sm_uc_ptr_t)csd + SGMNT_HDR_LEN, csd_size - SGMNT_HDR_LEN, status);
+					if (0 != status)
+					{
+						RNDWN_ERR("!AD -> Error writing header to disk.", reg);
+						MU_RNDWN_FILE_CLNUP(reg, udi, tsd, sem_created,
+							udi->counter_acc_incremented);
+						return FALSE;
+					}
+					csd_size = SGMNT_HDR_LEN;
+				}
+				if (udi->fd_opened_with_o_direct)
+				{
+					assert(DIO_BUFF_NO_OVERFLOW((TREF(dio_hdr_buff)), SGMNT_HDR_LEN));
+					buff = (TREF(dio_hdr_buff)).aligned;
+				} else
+					buff = (char *)&csd_copy;
+				memcpy(buff, csd, SGMNT_HDR_LEN);
+			} else
+			{
+				assert(!udi->fd_opened_with_o_direct || DIO_BUFF_NO_OVERFLOW((TREF(dio_buff)), csd_size));
+				ALIGN_BUFF_IF_NEEDED_FOR_DIO(udi, buff, csd, csd_size);	/* sets "buff" */
+			}
+			buff_csd = (sgmnt_data_ptr_t)buff;	/* Same bytes as "buff", to access header fields */
+			memset(buff_csd->machine_name, 0, MAX_MCNAMELEN);
+			RESET_SHMID_CTIME(buff_csd);
 			if (!standalone)
 			{	/* Invalidate semid in the file header as part of rundown. The actual semaphore still
 				 * exists and we'll remove that just before releasing the ftok semaphore. However, if the
@@ -1474,20 +1514,10 @@ boolean_t mu_rndwn_file(gd_region *reg, boolean_t standalone)
 				 * the semaphore from the system, we can have an orphaned semaphore. But, this is okay
 				 * since an arugment-less MUPIP RUNDOWN, if invoked, will remove those orphaned semaphores
 				 */
-				RESET_SEMID_CTIME(csd);
+				RESET_SEMID_CTIME(buff_csd);
 			}
-			/* If "db_shm_in_sync" is TRUE, csd points to shared memory which is already aligned so we do
-			 * not need to do any more alignment if fd is opened with O_DIRECT.
-			 */
-			if (db_shm_in_sync)
-				buff = (char *)csd;
-			else
-			{
-				assert(!udi->fd_opened_with_o_direct || DIO_BUFF_NO_OVERFLOW((TREF(dio_buff)), csd_size));
-				ALIGN_BUFF_IF_NEEDED_FOR_DIO(udi, buff, csd, csd_size);	/* sets "buff" */
-			}
-			if (0 == memcmp(csd, V6_GDS_LABEL, GDS_LABEL_SZ - 1))
-				db_header_dwnconv((sgmnt_data_ptr_t)buff);
+			if (0 == memcmp(buff_csd, V6_GDS_LABEL, GDS_LABEL_SZ - 1))
+				db_header_dwnconv(buff_csd);
 			DB_LSEEKWRITE(csa, udi, udi->fn, udi->fd, (off_t)0, buff, csd_size, status);
 			if (0 != status)
 			{

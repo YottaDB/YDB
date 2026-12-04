@@ -264,6 +264,8 @@ MBSTART {													\
 			 * "dio_buff" is filled in with the aligned/unaligned buffer details.			\
 			 */											\
 			DIO_BUFF_EXPAND_IF_NEEDED(UDI, SGMNT_HDR_LEN, &(TREF(dio_buff)));			\
+			/* See comment in "gtm_threadgbl_defs.h" for why "dio_hdr_buff" is needed */		\
+			DIO_BUFF_EXPAND_IF_NEEDED(UDI, SGMNT_HDR_LEN, &(TREF(dio_hdr_buff)));			\
 		}												\
 	}													\
 } MBEND

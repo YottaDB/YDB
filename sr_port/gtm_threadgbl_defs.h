@@ -528,6 +528,11 @@ THREADGBLDEF(ydb_autorelink_ctlmax,		uint4)		/* Maximum number of routines allow
  * "dio_buff.aligned" points to an offset within this unaligned buffer that is also OS_PAGE_SIZE aligned.
  */
 THREADGBLDEF(dio_buff,				dio_buff_t)
+/* Aligned buffer for the private copy of a database file header that "mu_rndwn_file" writes when the database file is
+ * opened with O_DIRECT. Opening such a file sizes the buffer to hold SGMNT_HDR_LEN bytes, so that "mu_rndwn_file" does
+ * not need to malloc() the copy.
+ */
+THREADGBLDEF(dio_hdr_buff,			dio_buff_t)
 #ifdef GTM_TRIGGER
 THREADGBLDEF(gvt_triggers_read_this_tn,		boolean_t)			/* if non-zero, indicates triggers were read for
 										 * at least one gv_target in this transaction.
