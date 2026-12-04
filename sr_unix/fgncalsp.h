@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2018 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2017-2024 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -101,7 +101,12 @@ enum ydb_types
     YDB_TYPES_COUNT  // used for compile-time check of sizes of `parm_space_needed` and `default_pre_alloc_value`
 };
 
-typedef enum {SIGSAFE, XCBEHAVIORTAILENTRY} gtm_ext_call_behavior;
+/* Keywords after the parameter list of an external call table entry ("conversion" table in "scan_behavioral_words()"):
+ *	SIGSAFE		The external routine does not change signal handlers.
+ *	TPNOTACIDSAFE	The external routine is short and does not block, so a call inside a TP transaction skips the
+ *			TPNOTACID check, and in the final retry the process keeps crit across the call.
+ */
+typedef enum {SIGSAFE, TPNOTACIDSAFE, XCBEHAVIORTAILENTRY} gtm_ext_call_behavior;
 
 enum callintogtm_fncs
 {

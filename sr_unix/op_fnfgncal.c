@@ -927,7 +927,12 @@ STATICFNDEF void op_fgnjavacal(mval *dst, mval *package, mval *extref, uint4 mas
 	va_end(var_copy);
 	param_list->n = argcnt + 3;		/* Take care of the three implicit parameters. */
 	VERIFY_STORAGE_CHAINS;
-	TPNOTACID_CHECK(EXCALLSTR);
+	if (!entry_ptr->ext_call_behaviors[TPNOTACIDSAFE])
+	{	/* An external routine declared TPNOTACIDSAFE is short and does not block, so the final retry keeps crit
+		 * across the call instead of releasing crit (and later issuing TPNOTACID) as for any other external call.
+		 */
+		TPNOTACID_CHECK(EXCALLSTR);
+	}
 	save_mumps_status = mumps_status; 	/* Save mumps_status as a callin from external call may change it. */
 	save_in_ext_call = TREF(in_ext_call);
 	assert(INTRPT_OK_TO_INTERRUPT == intrpt_ok_state);	/* Expected for DEFERRED_SIGNAL_HANDLING_CHECK below */
@@ -1438,7 +1443,12 @@ void op_fnfgncal(uint4 n_mvals, mval *dst, mval *package, mval *extref, uint4 ma
 	va_end(var);
 	param_list->n = argcnt;
 	VERIFY_STORAGE_CHAINS;
-	TPNOTACID_CHECK(EXCALLSTR);
+	if (!entry_ptr->ext_call_behaviors[TPNOTACIDSAFE])
+	{	/* An external routine declared TPNOTACIDSAFE is short and does not block, so the final retry keeps crit
+		 * across the call instead of releasing crit (and later issuing TPNOTACID) as for any other external call.
+		 */
+		TPNOTACID_CHECK(EXCALLSTR);
+	}
 	save_mumps_status = mumps_status; /* Save mumps_status as a callin from external call may change it */
 	save_in_ext_call = TREF(in_ext_call);
 	assert(INTRPT_OK_TO_INTERRUPT == intrpt_ok_state);

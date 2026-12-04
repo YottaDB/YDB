@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2017-2025 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -423,7 +423,7 @@ STATICFNDEF char *scan_ident(char *c)
 }
 
 /* Function for scanning through words in the call table
- * that change the way the external call behaves (eg. SIGSAFE)
+ * that change the way the external call behaves (eg. SIGSAFE, TPNOTACIDSAFE)
  * scans through list of key words and fills out any array of booleans
  * inside the extcall_entry_list struct. Note behavioral words must be
  * white-space separated and that bad keywords are silently ignored.
@@ -438,12 +438,14 @@ STATICFNDEF void scan_behavioral_words(char *c, struct extcall_entry_list *entry
 		gtm_ext_call_behavior	bwords;
 		const char		*str;
 	} conversion [] = {
-		{SIGSAFE, "SIGSAFE"}
+		{SIGSAFE, "SIGSAFE"},
+		{TPNOTACIDSAFE, "TPNOTACIDSAFE"}
 	};
 
 	// Initialize the memory for entry_ptr->ext_call_behaviors
+	assert(XCBEHAVIORTAILENTRY == ARRAYSIZE(conversion));
 	for (j = 0;  j < ARRAYSIZE(conversion); j++)
-		entry_ptr->ext_call_behaviors[j] = FALSE;
+		entry_ptr->ext_call_behaviors[conversion[j].bwords] = FALSE;
 
 	/* scan until : or null if no list of behavioral words */
 	while(*c != ':')
@@ -466,7 +468,7 @@ STATICFNDEF void scan_behavioral_words(char *c, struct extcall_entry_list *entry
 		for (j = 0;  j < ARRAYSIZE(conversion); j++)
 		{
 			if (0 == memcmp(token, conversion[j].str, STRLEN(conversion[j].str)))
-				entry_ptr->ext_call_behaviors[j] = TRUE;
+				entry_ptr->ext_call_behaviors[conversion[j].bwords] = TRUE;
 		}
 		token = STRTOK_R(NULL, " \t", &saveptr);
 	}
