@@ -270,6 +270,8 @@ typedef enum {
 	WBTEST_HOLD_FORK_LOCK_IN_MALLOC,	/* 413 : Before the first malloc() of WBTEST_HOLD_FORK_LOCK_MIN_SIZE bytes or more,
 						 * hold a lock that a pthread_atfork() prepare handler also takes, and sleep,
 						 * so a signal sent then interrupts code that a fork() would deadlock with */
+	WBTEST_SLEEP_BEFORE_RUNDOWN_HDR_FLUSH,	/* 414 : In gds_rundown() of the last user, sleep before the file header flush
+						 * that resets shmid and semid in the database file */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {

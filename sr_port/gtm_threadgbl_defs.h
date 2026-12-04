@@ -528,9 +528,12 @@ THREADGBLDEF(ydb_autorelink_ctlmax,		uint4)		/* Maximum number of routines allow
  * "dio_buff.aligned" points to an offset within this unaligned buffer that is also OS_PAGE_SIZE aligned.
  */
 THREADGBLDEF(dio_buff,				dio_buff_t)
-/* Aligned buffer for the private copy of a database file header that "mu_rndwn_file" writes when the database file is
- * opened with O_DIRECT. Opening such a file sizes the buffer to hold SGMNT_HDR_LEN bytes, so that "mu_rndwn_file" does
- * not need to malloc() the copy.
+/* Aligned buffer for the private copy of a database file header that "fileheader_sync_reset_ipcs" (called by
+ * "gds_rundown") and "mu_rndwn_file" write when the database file is opened with O_DIRECT. A rundown can run inside a
+ * signal handler (for example the exit handler after a fatal signal), so this buffer is separate from "dio_buff",
+ * which the interrupted mainline code may be using (see the assert in DB_LSEEKWRITE), and is sized to SGMNT_HDR_LEN
+ * bytes when such a file is opened, so that a rundown does not need to call malloc(), which is not safe in a signal
+ * handler.
  */
 THREADGBLDEF(dio_hdr_buff,			dio_buff_t)
 #ifdef GTM_TRIGGER

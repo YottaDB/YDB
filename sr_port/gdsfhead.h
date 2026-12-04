@@ -5662,6 +5662,7 @@ void	jnl_write_pini(sgmnt_addrs *csa);
 void	jnl_write_epoch_rec(sgmnt_addrs *csa);
 void	jnl_write_inctn_rec(sgmnt_addrs *csa);
 void	fileheader_sync(gd_region *reg);
+void	fileheader_sync_reset_ipcs(gd_region *reg, boolean_t reset_shmid, boolean_t reset_semid);
 
 gd_addr	*create_dummy_gbldir(void);
 void remap_globals_to_one_region(gd_addr *addr, gd_region *reg);

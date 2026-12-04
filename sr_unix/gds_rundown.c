@@ -165,6 +165,7 @@ int4 gds_rundown(boolean_t cleanup_udi)
 	uint4			ss_pid, onln_rlbk_pid, holder_pid;
 	boolean_t		is_statsDB, was_crit;
 	boolean_t		safe_mode; /* Do not flush or take down shared memory. */
+	boolean_t		reset_ipcs;
 	boolean_t		bypassed_ftok = FALSE, bypassed_access = FALSE, may_bypass_ftok, inst_is_frozen;
 	boolean_t		ftok_counter_halted, access_counter_halted;
 	int			secshrstat;
@@ -777,19 +778,19 @@ int4 gds_rundown(boolean_t cleanup_udi)
 				if (!was_crit)
 					grab_crit(reg, WS_42);			/* To satisfy crit requirement in fileheader_sync() */
 				memset(csd->machine_name, 0, MAX_MCNAMELEN); /* clear the machine_name field */
-				if (we_are_last_user && !CHILLED_AUTORELEASE(csa))
+				/* If we are the last user, the database file gets a file header with "shmid" reset and, if we do
+				 * not have standalone access, with "semid" reset ("mupip_exit_handler" will delete semid later in
+				 * "mur_close_file"-->"db_ipcs_reset" otherwise). See "fileheader_sync_reset_ipcs" for why these
+				 * fields are not reset in shared memory.
+				 */
+				reset_ipcs = we_are_last_user && !CHILLED_AUTORELEASE(csa);
+				if (reset_ipcs && WBTEST_ENABLED(WBTEST_SLEEP_BEFORE_RUNDOWN_HDR_FLUSH))
 				{
-					csd->shmid = INVALID_SHMID;
-					csd->gt_shm_ctime.ctime = 0;
-					if (!have_standalone_access)
-					{	/* "mupip_exit_handler" will delete semid later in
-						 * "mur_close_file"-->"db_ipcs_reset".
-						 */
-						csd->semid = INVALID_SEMID;
-						csd->gt_sem_ctime.ctime = 0;
-					}
+					DBGFPF((stderr, "WBTEST_SLEEP_BEFORE_RUNDOWN_HDR_FLUSH : sleeping for 15 seconds\n"));
+					LONG_SLEEP(15);
+					DBGFPF((stderr, "WBTEST_SLEEP_BEFORE_RUNDOWN_HDR_FLUSH : sleep done\n"));
 				}
-				fileheader_sync(reg);
+				fileheader_sync_reset_ipcs(reg, reset_ipcs, reset_ipcs && !have_standalone_access);
 				if (!was_crit)
 					rel_crit(reg);
 				if (!is_mm)

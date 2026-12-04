@@ -161,8 +161,25 @@ GBLREF	int			rc_set_fragment;	/* Contains offset within data at which data fragm
 
 void fileheader_sync(gd_region *reg)
 {
+	fileheader_sync_reset_ipcs(reg, FALSE, FALSE);
+}
+
+/* Same as "fileheader_sync" but if "reset_shmid" is TRUE, the database file gets a file header with "shmid" reset and,
+ * if "reset_semid" is also TRUE, with "semid" reset. These fields are reset in a private copy of the file header and
+ * not in shared memory. This process can get killed before writing the file header (for example while DB_LSEEKWRITE
+ * waits for an instance freeze to be lifted). The shared memory then still exists, and the next process that attaches
+ * the shared memory uses the file header there and can flush that file header to the database file. So the shared
+ * memory must keep the valid shmid and semid until the shared memory is removed. The copy holds only the "sgmnt_data"
+ * part of the file header (the master map that follows is written from shared memory) and is on the stack, or, if the
+ * database file is opened with O_DIRECT, in "dio_hdr_buff" (see "gtm_threadgbl_defs.h"). So no heap memory is allocated
+ * (no malloc()), which lets a process that has run out of memory still run down the database, and "dio_buff" is not
+ * used, which lets the rundown run in a signal handler.
+ */
+void fileheader_sync_reset_ipcs(gd_region *reg, boolean_t reset_shmid, boolean_t reset_semid)
+{
 	sgmnt_addrs		*csa;
-	sgmnt_data_ptr_t	csd;
+	sgmnt_data_ptr_t	buff_csd, csd;
+	sgmnt_data		csd_copy;
 	node_local_ptr_t	cnl;
 	th_index_ptr_t		cti;
 	block_id		high_blk;
@@ -196,9 +213,36 @@ void fileheader_sync(gd_region *reg)
 		flush_len = ROUND_UP2(flush_len, DIO_ALIGNSIZE(udi));
 	assert(flush_len <= BLK_ZERO_OFF(csd->start_vbn));	/* assert that we never overwrite GDS block 0's offset */
 	assert(flush_len <= SIZEOF_FILE_HDR(csd));	/* assert that we never go past the mastermap end */
-	if (0 == memcmp(csd->label, V6_GDS_LABEL, GDS_LABEL_SZ - 1))
-		db_header_dwnconv(csd);
-	DB_LSEEKWRITE(csa, udi, udi->fn, udi->fd, 0, (sm_uc_ptr_t)csd, flush_len, save_errno);
+	assert(reset_shmid || !reset_semid);
+	if (reset_shmid)
+	{
+		if (udi->fd_opened_with_o_direct)
+		{
+			assert(DIO_BUFF_NO_OVERFLOW((TREF(dio_hdr_buff)), SGMNT_HDR_LEN));
+			buff_csd = (sgmnt_data_ptr_t)(TREF(dio_hdr_buff)).aligned;
+		} else
+			buff_csd = &csd_copy;
+		memcpy(buff_csd, csd, SGMNT_HDR_LEN);
+		RESET_SHMID_CTIME(buff_csd);
+		if (reset_semid)
+			RESET_SEMID_CTIME(buff_csd);
+		/* Write the master map first, so that the file header with the reset fields is written last */
+		if (SGMNT_HDR_LEN < flush_len)
+		{
+			DB_LSEEKWRITE(csa, udi, udi->fn, udi->fd, SGMNT_HDR_LEN, (sm_uc_ptr_t)csd + SGMNT_HDR_LEN,
+					flush_len - SGMNT_HDR_LEN, save_errno);
+			if (0 != save_errno)
+			{
+				RTS_ERROR_CSA_ABT(csa, VARLSTCNT(9) ERR_DBFILERR, 2, DB_LEN_STR(reg),
+					ERR_TEXT, 2, RTS_ERROR_TEXT("Error during FileHeader Flush"), save_errno);
+			}
+		}
+		flush_len = SGMNT_HDR_LEN;
+	} else
+		buff_csd = csd;
+	if (0 == memcmp(buff_csd->label, V6_GDS_LABEL, GDS_LABEL_SZ - 1))
+		db_header_dwnconv(buff_csd);
+	DB_LSEEKWRITE(csa, udi, udi->fn, udi->fd, 0, (sm_uc_ptr_t)buff_csd, flush_len, save_errno);
 	if (0 != save_errno)
 	{
 		RTS_ERROR_CSA_ABT(csa, VARLSTCNT(9) ERR_DBFILERR, 2, DB_LEN_STR(reg),
