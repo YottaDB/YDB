@@ -20,6 +20,7 @@
 #include "op_zyencode_zydecode.h"		/* for zyencode_glvn_ptr */
 #include "namelook.h"
 #include "deferred_events_queue.h"
+#include "zshow.h"				/* for format2zwr() */
 
 #define YED_ARRAY	1	/* Subscript level fits the pattern of a JSON array in yed_array_test() */
 
@@ -41,6 +42,7 @@ STATICFNDCL	boolean_t	yed_is_prefixed_real(ydb_buffer_t buff, double *value);
 STATICFNDCL	boolean_t	yed_is_object(ydb_buffer_t buff);
 STATICFNDCL	boolean_t	yed_is_array(ydb_buffer_t buff);
 STATICFNDCL	void		yed_shorten_reals(char *json);
+STATICFNDCL	char		*yed_node_name(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray);
 
 /*
  * Routine to encode a local or global in to a formatted string
@@ -360,6 +362,22 @@ int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buff
 			break;
 		}
 		assert(next_subs_used > subs_used);
+		if (has_value && (0 == next_subsarray[subs_used].len_used))
+		{	/* The node's value is written as its "" key, and so are the nodes under its "" subscript, but a JSON
+			 * object has only one value for each key, so issue an error rather than lose one of them
+			 */
+			char	*node;
+			int	errmsg_len;
+
+			node = yed_node_name(varname, subs_used, subsarray);
+			errmsg_len = STRLEN(node) + 86;	/* 86 for string literals & NUL */
+			errmsg = system_malloc(errmsg_len);
+			SNPRINTF(errmsg, errmsg_len, "node = %s : its value and the \"\" subscript under it would both be encoded"
+				" as the key \"\"", node);
+			system_free(node);
+			status = ERR_JANSSONENCODEERROR;
+			break;
+		}
 		/* Note assignment */
 		if (YDB_OK != (status = ydb_data_s(varname, next_subs_used, next_subsarray, &data_value)))
 			break;
@@ -1118,4 +1136,40 @@ inline boolean_t yed_same_node_next(int cur_subs_used, const ydb_buffer_t *cur_s
 			return FALSE;
 	}
 	return TRUE;
+}
+
+/*
+ * Returns the name of the node at varname and the first subs_used subscripts in subsarray, in ZWRITE format, e.g.
+ * x("a",1), in memory that the caller must free. A subscript that is a canonical number is written as it is, and
+ * format2zwr() quotes any other.
+ */
+STATICFNDEF char *yed_node_name(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray)
+{
+	char	*name, *end;
+	int	i, len, size;
+
+	size = varname->len_used + 2;	/* 2 for the closing parenthesis and the NUL */
+	for (i = 0; i < subs_used; i++)
+		size += ZWR_EXP_RATIO(subsarray[i].len_used) + 1;	/* 1 for the opening parenthesis or a comma */
+	name = system_malloc(size);
+	memcpy(name, varname->buf_addr, varname->len_used);
+	end = name + varname->len_used;
+	for (i = 0; i < subs_used; i++)
+	{
+		*end++ = (0 == i) ? '(' : ',';
+		if (yed_is_canonical(subsarray[i]))
+		{
+			len = subsarray[i].len_used;
+			memcpy(end, subsarray[i].buf_addr, len);
+		} else
+		{
+			len = ZWR_EXP_RATIO(subsarray[i].len_used);
+			format2zwr((sm_uc_ptr_t)subsarray[i].buf_addr, subsarray[i].len_used, (unsigned char *)end, &len);
+		}
+		end += len;
+	}
+	if (0 < subs_used)
+		*end++ = ')';
+	*end = YED_NUL;
+	return name;
 }
