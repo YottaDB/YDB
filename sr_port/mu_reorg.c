@@ -53,6 +53,7 @@
 #include "mu_reorg.h"
 #include "anticipatory_freeze.h"
 #include "min_max.h"
+#include "mmemory.h"
 
 /* Include prototypes */
 #include "is_proc_alive.h"
@@ -389,6 +390,10 @@ boolean_t mu_reorg(glist *gl_ptr, glist *exclude_glist_ptr, boolean_t *resume,
 				SAVE_REORG_RESTART;
 				return FALSE;
 			}
+			/* Act on a deferred MUPIP STOP. Otherwise a stop is acted on only when this loop releases crit or
+			 * frees blocks, which a pass that does not update the database never does.
+			 */
+			DEFERRED_EXIT_REORG_CHECK;
 			pending_levels--;
 			if (pending_levels)
 				merge_split_level++;
@@ -644,6 +649,24 @@ boolean_t mu_reorg(glist *gl_ptr, glist *exclude_glist_ptr, boolean_t *resume,
 							memcpy(&(gv_currkey_next_reorg->base[0]), rtsib_hist->h[0].buffaddr
 									+ SIZEOF(blk_hdr) +SIZEOF(rec_hdr), tkeysize);
 						gv_currkey_next_reorg->end = tkeysize - 1;
+						/* The first key of the right sibling is greater than every key in the working
+						 * block, and so greater than gv_currkey. If it is not, either a concurrent update
+						 * made this history stale (a restart fixes that) or the index keys are out of
+						 * order (a damaged database). In the latter case, the search for the next key
+						 * leads back to an already processed block and the MAIN loop never ends. Restart
+						 * so that the final retry, which holds crit, fails with MUREORGFAIL.
+						 */
+						if (0 >= memvcmp(gv_currkey_next_reorg->base, gv_currkey_next_reorg->end + 1,
+								gv_currkey->base, gv_currkey->end + 1))
+						{
+							if (merge_split_level && exp_level)
+							{	/* reinitialize level member in rtsib_hist srch_blk_status' */
+								for (count = 0; count < MAX_BT_DEPTH; count++)
+									rtsib_hist->h[count].level = count;
+							}
+							t_retry(cdb_sc_rmisalign);
+							continue;
+						}
 						inctn_opcode = inctn_invalid_op; /* temporary reset; satisfy an assert in t_end() */
 						assert(UPDTRNS_DB_UPDATED_MASK == update_trans);
 						update_trans = 0; /* tell t_end, this is no longer an update transaction */
