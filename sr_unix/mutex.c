@@ -1103,9 +1103,12 @@ enum cdb_sc gtm_mutex_lock(sgmnt_addrs *csa, mutex_lock_t mutex_lock_type, wait_
 				assert(save_jnlpool == jnlpool);
 				assert(!csa->jnlpool || (csa->jnlpool == jnlpool));
 				assert((curr_time_uint4 <= next_alert_uint4) || (!csa->jnlpool || (csa->jnlpool == jnlpool)));
-				if ((curr_time_uint4 > next_alert_uint4) && !IS_REPL_INST_FROZEN(TREF(defer_instance_freeze)))
-				{	/* We've waited long enough and the Instance is not frozen
-					 * - might be time to send MUTEXLCKALERT.
+				if (curr_time_uint4 > next_alert_uint4)
+				{	/* We've waited long enough - might be time to send MUTEXLCKALERT, or to
+					 * salvage crit if the crit holder is dead. A dead holder is salvaged even
+					 * if the instance is frozen, like the pthread mutex does (EOWNERDEAD), as
+					 * the freeze may never be lifted if the dead process was the one that froze
+					 * the instance.
 					 */
 					if (COMPSWAP_LOCK(&addr->stuckexec.time_latch, next_alert_uint4,
 						(curr_time_uint4 + MUTEXLCKALERT_INTERVAL)))
@@ -1120,7 +1123,10 @@ enum cdb_sc gtm_mutex_lock(sgmnt_addrs *csa, mutex_lock_t mutex_lock_type, wait_
 								uint4	onln_rlbk_pid;
 
 								assert(local_crit_cycle);
-								/* recheck to minimize spurious reports */
+								/* A living holder can wait in crit for an instance
+								 * freeze to be lifted, so do not report that holder
+								 * as stuck while the instance is frozen.
+								 */
 								if (IS_REPL_INST_FROZEN(TREF(defer_instance_freeze)))
 									continue;
 								onln_rlbk_pid = cnl->onln_rlbk_pid;
