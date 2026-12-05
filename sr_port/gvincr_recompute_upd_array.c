@@ -3,7 +3,7 @@
  * Copyright (c) 2004-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2017-2025 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -108,6 +108,13 @@ enum cdb_sc	gvincr_recompute_upd_array(srch_blk_status *bh, struct cw_set_elemen
 		assert(CDB_STAGNATE > t_tries);
 		return cdb_sc_blkmod;
 	}
+	/* The process that last updated this buffer in bg_update_phase2 did a write memory barrier before it cleared
+	 * cr->in_tend (see RESET_CR_IN_TEND_AFTER_PHASE2_COMMIT). Pair that with a read memory barrier here so the reads
+	 * of the buffer below cannot be satisfied before the read of cr->in_tend above. Without it, on platforms that
+	 * reorder loads (e.g. AARCH64), this process could see cr->in_tend as zero and still read the buffer contents from
+	 * before that update, and so compute the same $INCREMENT result as the process that made the update.
+	 */
+	SHM_READ_MEMORY_BARRIER;
 	if (bh->cr != cr)
 	{	/* History is not in sync with cr. Possible in case cr is a newer twin and history points to older twin.
 		 * Assert accordingly. And update history to be in sync with newer twin in the hope that the recomputation
