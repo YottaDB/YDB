@@ -275,6 +275,10 @@ typedef enum {
 	WBTEST_REPL_HEARTBEAT_AFTER_XOFF_ACK,	/* 415 : Right after the Source Server sends a REPL_XOFF_ACK, make a heartbeat
 						 * due and call "gtmsource_poll_actions", as the main loop of
 						 * "gtmsource_process" does when the REPL_XOFF_ACK_ME arrives in "read_and_merge" */
+	WBTEST_TT_READ_SLEEP_BEFORE_WAIT,	/* 416 : Before each wait for terminal input in a READ or in direct mode without
+						 * readline, sleep until "outofband" is set, input is available, or
+						 * ydb_white_box_test_case_count seconds pass, so the signal of an out-of-band
+						 * event arrives after the "outofband" check that precedes the wait */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {

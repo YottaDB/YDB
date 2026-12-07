@@ -20,6 +20,7 @@
 #include <wchar.h>
 #include "gtm_string.h"
 #include "gtm_poll.h"
+#include "iott_poll.h"
 #include "gtm_stdlib.h"
 
 #include "io_params.h"
@@ -487,8 +488,8 @@ int	iott_readfl(mval *v, int4 length, uint8 nsec_timeout)	/* timeout in millisec
 		poll_fdlist[0].fd = tt_ptr->fildes;
 		poll_fdlist[0].events = POLLIN;
 		poll_nfds = 1;
-		save_poll_timeout = poll_timeout;	/* take a copy and pass it because poll() below might change it */
-		selstat = poll(&poll_fdlist[0], poll_nfds, save_poll_timeout);
+		save_poll_timeout = poll_timeout;	/* take a copy and pass it because iott_poll() below might change it */
+		selstat = iott_poll(&poll_fdlist[0], poll_nfds, save_poll_timeout);
 		HANDLE_EINTR_OUTSIDE_SYSTEM_CALL;
 		if (selstat < 0)
 		{

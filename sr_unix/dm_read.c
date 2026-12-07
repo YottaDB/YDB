@@ -20,6 +20,7 @@
 #include "gtm_unistd.h"
 #include "gtm_stdlib.h"
 #include "gtm_poll.h"
+#include "iott_poll.h"
 #include "gtm_string.h"
 
 #include <errno.h>
@@ -425,7 +426,7 @@ mval 	*dm_read (mval *v)
 		poll_nfds = 1;
 		/* Arbitrarily-chosen timeout value to prevent consumption of resources in tight loop when no input is available. */
 		poll_timeout = 100 * MILLISECS_IN_SEC;
-		selstat = poll(&poll_fdlist[0], poll_nfds, poll_timeout);
+		selstat = iott_poll(&poll_fdlist[0], poll_nfds, poll_timeout);
 		if (0 > selstat)
 		{
 			if (EINTR != errno)
