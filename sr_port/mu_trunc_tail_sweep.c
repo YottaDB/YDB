@@ -44,6 +44,9 @@
 #include "gtm_string.h"
 
 #include "cdb_sc.h"
+#include "memcoherency.h"
+#include "longset.h"		/* needed for cws_insert.h */
+#include "cws_insert.h"		/* for CWS_RESET */
 #include "gdsroot.h"
 #include "gdsblk.h"
 #include "gdsbml.h"
@@ -90,6 +93,7 @@ GBLREF	inctn_opcode_t		inctn_opcode;
 GBLREF	sgmnt_addrs		*cs_addrs;
 GBLREF	sgmnt_data_ptr_t	cs_data;
 GBLREF	unsigned char		rdfail_detail;
+GBLREF	unsigned int		t_tries;
 
 #ifdef DEBUG
 GBLREF	block_id		ydb_skip_bml_num;
@@ -144,6 +148,7 @@ STATICFNDEF int4 mu_trunc_tail_scan(trunc_sweep_name **names_ptr, int4 *names_al
 	sgmnt_data_ptr_t	csd;
 	sm_uc_ptr_t		blk_base, bmp_base, lmap_addr, name_ptr, rec_base, tblk_ptr;
 	trunc_sweep_name	*names, *tmp_names;
+	unsigned char		lmap_copy[BM_SIZE(BLKS_PER_LMAP)];
 	unsigned short		temp_ushort;	/* needed by the GET_RSIZ macro */
 
 	names = *names_ptr;
@@ -241,7 +246,27 @@ STATICFNDEF int4 mu_trunc_tail_scan(trunc_sweep_name **names_ptr, int4 *names_al
 				t_retry(cdb_sc_lostcr);
 				continue;
 			}
-			lmap_addr = bmp_base + SIZEOF(blk_hdr);
+			/* Work from a private copy of the bitmap. The reads of the blocks below do not pin any buffer (see the
+			 * comment where "mu_trunc_tail_sweep" calls this function), so they can reuse the buffer holding the
+			 * bitmap block while this loop still looks at the bitmap.
+			 */
+			memcpy(lmap_copy, bmp_base, BM_SIZE(BLKS_PER_LMAP));
+			/* Without crit and without a pin, another process can reuse the buffer for a different block,
+			 * or update the bitmap in it, before or during the copy. So check that the buffer still holds
+			 * this bitmap block, with no update in progress, after the copy. The read memory barrier keeps
+			 * these loads from being done before the loads of the copy. In the final retry (crit held),
+			 * this check cannot fail.
+			 */
+			if (NULL != cr)
+			{
+				SHM_READ_MEMORY_BARRIER;
+				if (cr->in_tend || (cr->cycle != cycle) || (cr->blk != lmap_blk_num))
+				{
+					t_retry(cdb_sc_lostcr);
+					continue;
+				}
+			}
+			lmap_addr = lmap_copy + SIZEOF(blk_hdr);
 			read_failed = FALSE;
 			for (blk = 1; blk < blks_in_lmap; blk++)
 			{
@@ -250,6 +275,12 @@ STATICFNDEF int4 mu_trunc_tail_scan(trunc_sweep_name **names_ptr, int4 *names_al
 					continue;
 				if ((lmap_blk_num + blk) > max_busy_blk)
 					max_busy_blk = lmap_blk_num + blk;
+				/* In the final retry (crit held), "db_csh_getn" pins every block read in this transaction (see the
+				 * comment where "mu_trunc_tail_sweep" calls this function). Nothing below uses a block once its
+				 * global name is noted, so unpin the blocks of the previous iteration.
+				 */
+				if (CDB_STAGNATE <= t_tries)
+					CWS_RESET;
 				blk_base = t_qread(lmap_blk_num + blk, (sm_int_ptr_t)&cycle1, &cr1);
 				if (NULL == blk_base)
 				{
@@ -442,8 +473,18 @@ void mu_trunc_tail_sweep(glist *exclude_glist_ptr, int index_fill_factor, int da
 	{
 		if (mu_ctrly_occurred || mu_ctrlc_occurred)
 			break;
+		/* The scan reads up to a whole local bitmap's worth of blocks (plus the blocks on the way down from
+		 * an index block to a key) in one transaction. With "mu_reorg_more_tries" TRUE, "db_csh_getn" would
+		 * pin every one of them in the "cw_stagnate" hash table until the transaction ends, in every try. That
+		 * pinning exists for the few blocks of a "mu_reorg" transaction, but the scan only needs each block
+		 * until it has noted the global name in it. Once the pinned blocks (plus any dirty buffers that cannot
+		 * be flushed) take up all the global buffers, no buffer is left to read the next block into, and the
+		 * transaction can never complete. So turn the pinning off for the scan.
+		 */
+		mu_reorg_more_tries = FALSE;
 		n_names = mu_trunc_tail_scan(&names, &names_alloc, exclude_glist_ptr, &max_busy_blk,
 						&sweep_start_blk);
+		mu_reorg_more_tries = TRUE;
 		if (0 == n_names)
 			break;	/* tail has no movable busy blocks; nothing (more) to sweep */
 		if ((0 != prev_max_busy) && (max_busy_blk >= prev_max_busy))
