@@ -272,6 +272,9 @@ typedef enum {
 						 * so a signal sent then interrupts code that a fork() would deadlock with */
 	WBTEST_SLEEP_BEFORE_RUNDOWN_HDR_FLUSH,	/* 414 : In gds_rundown() of the last user, sleep before the file header flush
 						 * that resets shmid and semid in the database file */
+	WBTEST_REPL_HEARTBEAT_AFTER_XOFF_ACK,	/* 415 : Right after the Source Server sends a REPL_XOFF_ACK, make a heartbeat
+						 * due and call "gtmsource_poll_actions", as the main loop of
+						 * "gtmsource_process" does when the REPL_XOFF_ACK_ME arrives in "read_and_merge" */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {

@@ -481,6 +481,13 @@ void gtmsource_recv_ctl(void)
 			case REPL_XOFF_ACK_ME:
 				gtmsource_state = gtmsource_local->gtmsource_state = GTMSOURCE_WAITING_FOR_XON;
 				poll_time = REPL_POLL_WAIT; /* because we are waiting for a REPL_XON */
+				/* Stop sending heartbeats right away (and not only when the main loop below notices the
+				 * GTMSOURCE_WAITING_FOR_XON state). In the case of a REPL_XOFF_ACK_ME, the receiver drains the
+				 * replication pipe only up to the REPL_XOFF_ACK sent below and replies to any heartbeat that
+				 * follows the REPL_XOFF_ACK. The reply could then arrive in the middle of the replication
+				 * handshake that follows, where "gtmsource_repl_recv" does not expect a REPL_HEARTBEAT.
+				 */
+				heartbeat_stalled = TRUE;
 				repl_log(gtmsource_log_fp, TRUE, TRUE,
 					 "REPL_XOFF/REPL_XOFF_ACK_ME received. Send stalled...\n");
 				xon_wait_logged = FALSE;
@@ -498,6 +505,23 @@ void gtmsource_recv_ctl(void)
 						return;	/* "gtmsource_repl_send" did not complete */
 					if (GTMSOURCE_WAITING_FOR_CONNECTION == gtmsource_state)
 						break;	/* "gtmsource_repl_send" did not complete */
+#					ifdef DEBUG
+					if (WBTEST_ENABLED(WBTEST_REPL_HEARTBEAT_AFTER_XOFF_ACK))
+					{	/* Make a heartbeat due and do what the main loop of "gtmsource_process" does
+						 * first when "gtmsource_recv_ctl_nowait" (called from "read_and_merge")
+						 * processed the REPL_XOFF_ACK_ME. No heartbeat must go out since a reply
+						 * to the heartbeat would arrive in the middle of the replication handshake.
+						 */
+						repl_log(gtmsource_log_fp, TRUE, TRUE, "WBTEST_REPL_HEARTBEAT_AFTER_XOFF_ACK : "
+							"making a heartbeat due after sending REPL_XOFF_ACK\n");
+						last_sent_time = 1;	/* any non-zero time long past makes a heartbeat due */
+						gtmsource_poll_actions(TRUE);
+						if (GTMSOURCE_CHANGING_MODE == gtmsource_state)
+							return;
+						if (GTMSOURCE_WAITING_FOR_CONNECTION == gtmsource_state)
+							break;
+					}
+#					endif
 					/* REPL_XOFF_ACK_ME is always followed by either a REPL_START_JNL_SEQNO,
 					 * REPL_CMP2UNCMP or REPL_BADTRANS. We don't want to be doing TLS/SSL
 					 * renegotiation in the middle of these messages as the logic on the
