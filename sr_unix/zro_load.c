@@ -44,8 +44,8 @@ error_def(ERR_TEXT);
 STATICFNDEF boolean_t so_file_ending(char *str, int len);
 STATICFNDEF boolean_t has_glob_char(char *str, int len);
 
-/* Used to free malloced memory on error. */
-GBLDEF	char	**zro_char_buff = NULL;
+/* The copy of the $ZROUTINES string that zro_load() is parsing, so that the memory can be freed if parsing fails */
+GBLDEF	char	*zro_char_buff = NULL;
 
 #define	COPY_TO_EXP_BUFF(STR, LEN, EXP_BUFF, EXP_LEN_USED, EXP_ALLOC_LEN)	\
 MBSTART {									\
@@ -143,6 +143,7 @@ MBSTART {									\
 		memcpy(new_buff, str->addr, str->len + 1);								\
 		free(str->addr);											\
 		str->addr = new_buff;											\
+		zro_char_buff = new_buff;										\
 		lp = str->addr + lp_index;										\
 		top = str->addr + str->len;										\
 		tok.addr = str->addr + tok_index;									\
@@ -180,13 +181,13 @@ void zro_load(mstr *str_input)
 
 	SETUP_THREADGBL_ACCESS;
 	str = &str_obj;
-	str->addr = malloc(str_input->len + 1);
-	/* Assumes not in recursive call and memory was properly reset from all previous calls. */
-	assert(NULL == zro_char_buff);
-	/* & is used as str->addr might change (due to EXPAND_BUFF calls)
-	 * &(str->addr) will not change till the end of the function.
+	/* If a condition handler other than mdb_condition_handler() (for example fntext_ch(), gtmci_ch() or ydb_simpleapi_ch())
+	 * handled an error in a previous call, that call left the copy in zro_char_buff, so free that copy here.
 	 */
-	zro_char_buff = &(str->addr);
+	if (NULL != zro_char_buff)
+		free(zro_char_buff);
+	str->addr = malloc(str_input->len + 1);
+	zro_char_buff = str->addr;
 	memcpy(str->addr, str_input->addr, str_input->len);
 	str->addr[str_input->len] = '\0';
 	/* str->len does not include the null byte. */
@@ -643,6 +644,7 @@ void zro_load(mstr *str_input)
 	memcpy((TREF(dollar_zroutines)).addr, exp_buff, exp_len_used);
 	(TREF(dollar_zroutines)).len = exp_len_used;
 	free(exp_buff);
+	assert(zro_char_buff == str->addr);
 	free(str->addr);
 	zro_char_buff = NULL;
 	ARLINK_ONLY(TREF(arlink_enabled) = arlink_enabled);	/* Set if any zro entry is enabled for autorelink */
