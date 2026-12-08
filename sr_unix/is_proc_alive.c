@@ -3,6 +3,9 @@
  * Copyright (c) 2001-2016 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
+ * Copyright (c) 2026 YottaDB LLC and/or its subsidiaries.	*
+ * All rights reserved.						*
+ *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
  *	under a license.  If you do not know the terms of	*
@@ -17,7 +20,11 @@
 #include <sys/resource.h>
 #endif
 
+#include "gtm_unistd.h"
 #include "gtm_signal.h"
+#include "gtm_stdio.h"
+#include "gtm_fcntl.h"
+#include "gtm_string.h"
 
 #include "is_proc_alive.h"
 
@@ -26,11 +33,83 @@ GBLREF	uint4			process_id;
 #endif
 
 /* ----------------------------------------------
+ * Parser to replace sscanf() GTM-11523
+ *
+ * Arguments:
+ *	procpidstat - the content of /proc/<pid>/stat
+ *
+ * Return:
+ *	The 22nd field of the /proc/<pid>/stat buffer (process start time in clock ticks after boot, as a 32-bit number)
+ * ----------------------------------------------
+ */
+unsigned int parse_starttime(char *procpidstat)
+{
+	char			*ptr_ch;
+	int			i;
+	unsigned long long	pstart = 0;
+
+	ptr_ch = strrchr(procpidstat, ')');	/* Find the last ')' - end of the command field */
+	if (!ptr_ch)
+		return 0;
+	ptr_ch++;				/* Move past ") " */
+	if (' ' == *ptr_ch)
+		ptr_ch++;
+	for (i = 0; i < 19; i++)
+	{
+		while (*ptr_ch && (' ' != *ptr_ch))
+			ptr_ch++;
+		while (' ' == *ptr_ch)
+			ptr_ch++;
+	}
+	if (!*ptr_ch)
+		return 0;
+	while (('0' <= *ptr_ch) && ('9' >= *ptr_ch))
+	{
+		pstart = pstart * 10 + (*ptr_ch - '0');
+		ptr_ch++;
+	}
+	return (unsigned int)(pstart & 0xffffffff);
+}
+
+/* Get the start time of a process (in clock ticks after boot, typically 100 per second), or 0 if not available */
+uint4 getpstart(int4 pid)
+{
+	int		fd;
+	int		res;
+	unsigned int	starttime = 0;	/* assume we don't get it */
+	char		pidfile[80];
+	char		buf[8192];
+
+	/* If we can't open /proc/PID/stat, we can assume the specified PID does not exist (at that instant in time).
+	 * However, if we successfully open it, a later read could still fail if the process exits in between the open and
+	 * read. On Linux it appears that the read does not return 0 bytes which would be fairly logical, but errors out with
+	 * errno set to ESRCH (which is not, in fact, a documented errno for read()).
+	 */
+	SNPRINTF(pidfile, sizeof(pidfile), "/proc/%d/stat", pid);
+	fd = open(pidfile, O_RDONLY);
+	if (fd >= 0)
+	{	/* We are not going to insist on errno == ESRCH in pro, just say that a read error, or reading no data,
+		 * returns no start time
+		 */
+		res = read(fd, buf, sizeof(buf) - 1);
+		(void)close(fd);
+		assert((res >= 0) || ((res < 0) && (errno == ESRCH)));
+		if (res > 0)
+		{
+			buf[res] = '\0';	/* terminate string */
+			starttime = parse_starttime(buf);
+		}
+	}
+	return starttime;
+}
+
+/* ----------------------------------------------
  * Check if process is still alive
  *
  * Arguments:
- *	pid	- process ID
- *      imagecnt- used by VMS, dummy only in UNIX
+ *	pid		- process ID
+ *	pstarttime	- process start time (from getpstart()), used to distinguish a different process with the same pid;
+ *			  0 if not known, in which case any process with that pid counts as alive
  *
  * Return:
  *	TRUE	- Process still alive
@@ -38,10 +117,11 @@ GBLREF	uint4			process_id;
  * ----------------------------------------------
  */
 
-bool is_proc_alive(int4 pid, int4 imagecnt)
+bool is_proc_alive(int4 pid, uint4 pstarttime)
 {
 	int		status;
 	bool		ret;
+	uint4		pstarttime2;
 
 	if (0 == pid)
 		return FALSE;
@@ -59,6 +139,12 @@ bool is_proc_alive(int4 pid, int4 imagecnt)
 		ret = (ESRCH != errno);
 	} else
 		ret = TRUE;
+	if ((0 != pstarttime) && ret)
+	{	/* If a process with that pid exists and we have a stored start time, check it against the process */
+		pstarttime2 = getpstart(pid);
+		if (0 != pstarttime2)
+			ret = (pstarttime == pstarttime2);
+	}
 	assert(ret || (process_id != pid));
 	return ret;
 }

@@ -51,6 +51,7 @@
 #include "ipcrmid.h"
 #include "ftok_sems.h"
 #include "is_proc_alive.h"
+#include "wbox_test_init.h"
 #include "repl_shutdcode.h"
 #include "send_msg.h"
 #include "lockconst.h"
@@ -236,7 +237,7 @@ void jnlpool_init(jnlpool_user pool_user, boolean_t gtmsource_startup, boolean_t
 	gd_addr			*repl_gld, *local_gdptr;
 	gtmsrc_lcl_ptr_t	gtmsrclcl_ptr;
 	gtmsource_local_ptr_t	gtmsourcelocal_ptr, reuse_slot_ptr, tmp_gtmsourcelocal_ptr;
-	uint4			gtmsource_pid, gtmrecv_pid;
+	uint4			gtmsource_pid, gtmrecv_pid, gtmsource_pstarttime;
 	seq_num			reuse_slot_seqnum, instfilehdr_seqno;
 	repl_histinfo		last_histinfo;
 	jnlpool_ctl_ptr_t	tmp_jnlpool_ctl;
@@ -839,8 +840,9 @@ void jnlpool_init(jnlpool_user pool_user, boolean_t gtmsource_startup, boolean_t
 			if (0 == STRCMP(gtmsource_options.secondary_instname, gtmsourcelocal_ptr->secondary_instname))
 			{	/* Found matching slot */
 				gtmsource_pid = gtmsourcelocal_ptr->gtmsource_pid;
+				gtmsource_pstarttime = gtmsourcelocal_ptr->gtmsource_pstarttime;
 				/* Check if source server is already running for this secondary instance */
-				if ((0 != gtmsource_pid) && is_proc_alive(gtmsource_pid, 0))
+				if ((0 != gtmsource_pid) && is_proc_alive(SRCSRV_PID_TO_CHECK(gtmsource_pid), gtmsource_pstarttime))
 				{	/* Source server is already up and running for this secondary instance */
 					if (gtmsource_options.start)
 					{
@@ -914,7 +916,9 @@ void jnlpool_init(jnlpool_user pool_user, boolean_t gtmsource_startup, boolean_t
 					for (index = 0; index < NUM_GTMSRC_LCL; index++, gtmsourcelocal_ptr++)
 					{
 						gtmsource_pid = gtmsourcelocal_ptr->gtmsource_pid;
-						if ((0 == gtmsource_pid) || !is_proc_alive(gtmsource_pid, 0))
+						gtmsource_pstarttime = gtmsourcelocal_ptr->gtmsource_pstarttime;
+						if ((0 == gtmsource_pid)
+							|| !is_proc_alive(SRCSRV_PID_TO_CHECK(gtmsource_pid), gtmsource_pstarttime))
 						{	/* Slot can be reused */
 							/* This cleanup should only affect kill -9 situations, so try not to write
 							 * indiscriminately. The test-and-set is not atomic, but it isn't writing to
@@ -1223,6 +1227,7 @@ void jnlpool_init(jnlpool_user pool_user, boolean_t gtmsource_startup, boolean_t
 		assert(!skip_locks);
 		assert(GTMRELAXED != pool_user);
 		gtmsourcelocal_ptr->gtmsource_pid = 0;
+		gtmsourcelocal_ptr->gtmsource_pstarttime = 0;
 		gtmsourcelocal_ptr->gtmsource_state = GTMSOURCE_DUMMY_STATE;
 		if (gtmsource_options.start)
 		{	/* Source server startup needs to initialize source server specific fields in the journal pool */

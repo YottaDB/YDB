@@ -3,7 +3,7 @@
  * Copyright (c) 2006-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -39,6 +39,7 @@
 #include "gtmsource.h"
 #include "repl_inst_dump.h"
 #include "is_proc_alive.h"
+#include "wbox_test_init.h"
 #include "repl_shutdcode.h"
 #include "repl_sem.h"
 #include "ftok_sems.h"
@@ -317,7 +318,8 @@ void	repl_inst_edit(void)
 						|| (0 != gtmsourcelocal_ptr->connect_jnl_seqno))
 					&& ((GTMSOURCE_DUMMY_STATE == gtmsourcelocal_ptr->gtmsource_state)
 						|| (NO_SHUTDOWN != gtmsourcelocal_ptr->shutdown)
-						|| !is_proc_alive(gtmsourcelocal_ptr->gtmsource_pid, 0)))
+						|| !is_proc_alive(SRCSRV_PID_TO_CHECK(gtmsourcelocal_ptr->gtmsource_pid),
+								gtmsourcelocal_ptr->gtmsource_pstarttime)))
 				{
 					/* Slot is inactive so clean (i.e. set certain
 					 * fields to default value so slot can be reused)
@@ -328,6 +330,7 @@ void	repl_inst_edit(void)
 					gtmsourcelocal_ptr->connect_jnl_seqno = 0;
 					UNSET_SRC_NEEDS_JPLWRITES(jnlpool,gtmsourcelocal_ptr);
 					gtmsourcelocal_ptr->gtmsource_pid = 0;
+					gtmsourcelocal_ptr->gtmsource_pstarttime = 0;
 					/* Clean the corresponding gtmsrc_lcl structure */
 					COPY_GTMSOURCELOCAL_TO_GTMSRCLCL(gtmsourcelocal_ptr, gtmsrclcl_ptr);
 					gtmsourcelocal_ptr->last_flush_resync_seqno = gtmsourcelocal_ptr->read_jnl_seqno;

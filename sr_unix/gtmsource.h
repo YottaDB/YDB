@@ -475,7 +475,7 @@ typedef struct
 							 */
 	int4			next_histinfo_num;	/* Index of the histinfo record whose "start_seqno" is "next_histinfo_seqno"
 							 * Initialized when the source server connects to the receiver.*/
-	unsigned char		filler1_align_8[4];
+	uint4			gtmsource_pstarttime;	/* Start time of source server process "gtmsource_pid" (from getpstart()) */
 	seq_num			next_histinfo_seqno;	/* "start_seqno" of the histinfo record that follows the one corresponding
 							 * to the the current "gtmsource_local->read_jnl_seqno". Initialized when
 							 * the source server connects to the receiver.
@@ -811,6 +811,19 @@ int		gtmsource_setfreeze(void);
 seq_num 	gtmsource_checkforbacklog(void);
 #ifdef GTM_TLS
 boolean_t	gtmsource_exchange_tls_info(void);
+#endif
+
+/* The pid that the checks of whether a source server is alive pass to is_proc_alive(). With white-box case
+ * WBTEST_SRCSRV_PID_REUSED, the pid of a source server that no longer exists becomes the pid in
+ * ydb_white_box_test_case_count, a live process that started at a different time, as if that process had reused the pid.
+ * A file that uses this macro must include wbox_test_init.h and is_proc_alive.h.
+ */
+#ifdef DEBUG
+#define	SRCSRV_PID_TO_CHECK(PID)										\
+	((WBTEST_ENABLED(WBTEST_SRCSRV_PID_REUSED) && (0 != (PID)) && !is_proc_alive((PID), 0))			\
+		? (uint4)ydb_white_box_test_case_count : (PID))
+#else
+#define	SRCSRV_PID_TO_CHECK(PID)	(PID)
 #endif
 
 /********** Miscellaneous prototypes **********/

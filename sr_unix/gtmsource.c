@@ -469,6 +469,7 @@ int gtmsource()
 	}
 	/* Initialize source server alive/dead state related fields in "gtmsource_local" before the ftok semaphore is released */
 	gtmsource_local->gtmsource_pid = process_id;
+	gtmsource_local->gtmsource_pstarttime = getpstart(process_id);
 	gtmsource_local->gtmsource_state = GTMSOURCE_START;
 	if (is_jnlpool_creator)
 	{

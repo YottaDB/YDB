@@ -3,6 +3,9 @@
  * Copyright (c) 2006-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
+ * Copyright (c) 2026 YottaDB LLC and/or its subsidiaries.	*
+ * All rights reserved.						*
+ *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
  *	under a license.  If you do not know the terms of	*
@@ -41,6 +44,7 @@
 #include "repl_sp.h"
 #include "repl_log.h"
 #include "is_proc_alive.h"
+#include "wbox_test_init.h"
 #include "gtmmsg.h"
 #include "sgtm_putmsg.h"
 #include "util.h"
@@ -92,7 +96,8 @@ int gtmsource_checkhealth(void)
 			continue;
 		repl_log(stdout, TRUE, TRUE, "Initiating CHECKHEALTH operation on source server pid [%d] for secondary instance"
 			" name [%s]\n", gtmsource_pid, gtmsourcelocal_ptr->secondary_instname);
-		srv_alive = (0 == gtmsource_pid) ? FALSE : is_proc_alive(gtmsource_pid, 0);
+		srv_alive = (0 == gtmsource_pid) ? FALSE : is_proc_alive(SRCSRV_PID_TO_CHECK(gtmsource_pid),
+									gtmsourcelocal_ptr->gtmsource_pstarttime);
 		if (srv_alive)
 		{
 			if (GTMSOURCE_MODE_ACTIVE == gtmsourcelocal_ptr->mode)

@@ -279,6 +279,11 @@ typedef enum {
 						 * without readline or of a socket WRITE /WAIT, sleep until "outofband" is set, a
 						 * file descriptor is ready, or ydb_white_box_test_case_count seconds pass, so the
 						 * signal of an out-of-band event arrives just before the wait */
+	WBTEST_SRCSRV_PID_REUSED,		/* 417 : MUPIP REPLIC -SOURCE -SHUTDOWN waits for each source server to exit, and
+						 * then waits on the pid in ydb_white_box_test_case_count instead. CHECKHEALTH,
+						 * SHOWBACKLOG, START (jnlpool_init()) and EDITINSTANCE CLEANSLOTS check that pid
+						 * instead of the pid of a source server that no longer exists. Both act as if that
+						 * process had reused the pid of the source server */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {

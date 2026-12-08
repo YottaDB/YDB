@@ -68,7 +68,7 @@ error_def(ERR_TEXT);
 int gtmsource_shutdown(boolean_t auto_shutdown, int exit_status)
 {
 	boolean_t		all_dead, first_time, ftok_counter_halted, regrab_lock, sem_incremented;
-	uint4			savepid[NUM_GTMSRC_LCL];
+	uint4			savepid[NUM_GTMSRC_LCL], savepstarttime[NUM_GTMSRC_LCL];
 	int			status, shutdown_status, save_errno, max_loopcnt;
 	int4			index, maxindex, lcnt, num_src_servers_running;
 	unix_db_info		*udi;
@@ -100,6 +100,7 @@ int gtmsource_shutdown(boolean_t auto_shutdown, int exit_status)
 		if (NULL != jnlpool->gtmsource_local)
 		{	/* Shutdown source server for the secondary instance specified in the command line */
 			savepid[0] = jnlpool->gtmsource_local->gtmsource_pid;
+			savepstarttime[0] = jnlpool->gtmsource_local->gtmsource_pstarttime;
 			/* Set flag to signal concurrently running source server to shutdown */
 			jnlpool->gtmsource_local->shutdown = SHUTDOWN;
 			repl_log(stdout, TRUE, TRUE, "Initiating SHUTDOWN operation on source server pid [%d] for secondary"
@@ -111,6 +112,7 @@ int gtmsource_shutdown(boolean_t auto_shutdown, int exit_status)
 			for (maxindex = 0, index = 0; index < NUM_GTMSRC_LCL; index++, gtmsourcelocal_ptr++)
 			{
 				savepid[index] = gtmsourcelocal_ptr->gtmsource_pid;
+				savepstarttime[index] = gtmsourcelocal_ptr->gtmsource_pstarttime;
 				if (0 < savepid[index])
 				{
 					gtmsourcelocal_ptr->shutdown = SHUTDOWN;
@@ -156,6 +158,22 @@ int gtmsource_shutdown(boolean_t auto_shutdown, int exit_status)
 		repl_inst_ftok_sem_release();
 		regrab_lock = sem_incremented = TRUE;
 		gvinit();	/* Get the gd header*/
+#		ifdef DEBUG
+		if (WBTEST_ENABLED(WBTEST_SRCSRV_PID_REUSED))
+		{	/* Wait for each source server to exit, then make the wait below check the pid that the test passes in
+			 * ydb_white_box_test_case_count instead, a live process that started at a different time, as if that
+			 * process had reused the pid of the source server
+			 */
+			for (index = 0; index < maxindex; index++)
+			{
+				if (0 >= savepid[index])
+					continue;
+				for (lcnt = 0; (60 > lcnt) && is_proc_alive(savepid[index], 0); lcnt++)	/* up to a minute */
+					SHORT_SLEEP(GTMSOURCE_WAIT_FOR_SHUTDOWN);
+				savepid[index] = ydb_white_box_test_case_count;
+			}
+		}
+#		endif
 		/* Wait for ONE particular or ALL source servers to die */
 		max_loopcnt = GTMSOURCE_MAX_SHUTDOWN_WAITLOOP(gd_header);
 		repl_log(stdout, TRUE, TRUE, "Waiting for upto [%d] seconds for the source server to shutdown\n", max_loopcnt);
@@ -164,7 +182,7 @@ int gtmsource_shutdown(boolean_t auto_shutdown, int exit_status)
 			all_dead = TRUE;
 			for (index = 0; index < maxindex; index++)
 			{
-				if ((0 < savepid[index]) && is_proc_alive(savepid[index], 0))
+				if ((0 < savepid[index]) && is_proc_alive(savepid[index], savepstarttime[index]))
 				{
 					all_dead = FALSE;
 #					ifdef DEBUG
@@ -186,7 +204,7 @@ int gtmsource_shutdown(boolean_t auto_shutdown, int exit_status)
 			repl_log(stderr, TRUE, TRUE, "Error : Timed out waiting for following source server process(es) to die\n");
 			for (lcnt = 0, index = 0; index < maxindex; index++)
 			{
-				if ((0 < savepid[index]) && is_proc_alive(savepid[index], 0))
+				if ((0 < savepid[index]) && is_proc_alive(savepid[index], savepstarttime[index]))
 				{
 					lcnt++;
 					GET_C_STACK_FROM_SCRIPT("ERR_SHUTDOWN", process_id, savepid[index], lcnt);

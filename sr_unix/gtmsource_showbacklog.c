@@ -3,7 +3,7 @@
  * Copyright (c) 2006-2021 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2023-2024 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2023-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -46,6 +46,7 @@
 #include "util.h"
 #include "repl_log.h"
 #include "is_proc_alive.h"
+#include "wbox_test_init.h"
 #include "min_max.h"
 
 GBLREF	jnlpool_addrs_ptr_t	jnlpool;
@@ -130,7 +131,9 @@ int gtmsource_showbacklog(void)
 			src_backlog = heartbeat_jnl_seqno - read_jnl_seqno;
 			syncstateindex = 2;
 		}
-		srv_alive = (0 == gtmsourcelocal_ptr->gtmsource_pid) ? FALSE : is_proc_alive(gtmsourcelocal_ptr->gtmsource_pid, 0);
+		srv_alive = (0 == gtmsourcelocal_ptr->gtmsource_pid)
+			? FALSE : is_proc_alive(SRCSRV_PID_TO_CHECK(gtmsourcelocal_ptr->gtmsource_pid),
+						gtmsourcelocal_ptr->gtmsource_pstarttime);
 		if (srv_alive
 			&& ((gtmsourcelocal_ptr->mode == GTMSOURCE_MODE_PASSIVE)
 				|| (gtmsourcelocal_ptr->mode == GTMSOURCE_MODE_ACTIVE_REQUESTED)))

@@ -6803,11 +6803,11 @@ Init
 	Set gtmtypes("gtmsource_local_struct",26,"len")=4
 	Set gtmtypes("gtmsource_local_struct",26,"type")="int32_t"
 	Set gtmtypfldindx("gtmsource_local_struct","next_histinfo_num")=26
-	Set gtmtypes("gtmsource_local_struct",27,"name")="gtmsource_local_struct.filler1_align_8"
+	Set gtmtypes("gtmsource_local_struct",27,"name")="gtmsource_local_struct.gtmsource_pstarttime"
 	Set gtmtypes("gtmsource_local_struct",27,"off")=140
 	Set gtmtypes("gtmsource_local_struct",27,"len")=4
-	Set gtmtypes("gtmsource_local_struct",27,"type")="unsigned-char"
-	Set gtmtypfldindx("gtmsource_local_struct","filler1_align_8")=27
+	Set gtmtypes("gtmsource_local_struct",27,"type")="uint32_t"
+	Set gtmtypfldindx("gtmsource_local_struct","gtmsource_pstarttime")=27
 	Set gtmtypes("gtmsource_local_struct",28,"name")="gtmsource_local_struct.next_histinfo_seqno"
 	Set gtmtypes("gtmsource_local_struct",28,"off")=144
 	Set gtmtypes("gtmsource_local_struct",28,"len")=8
