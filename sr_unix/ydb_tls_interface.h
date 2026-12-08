@@ -458,4 +458,18 @@ GBLREF	void		gtm_tls_fini(gtm_tls_ctx_t **ctx);
  */
 extern int		gtm_tls_version(int caller_version);
 
+/* Return whether the configuration file allows a fallback to plaintext for a TLSID. This is the setting that gtm_tls_socket()
+ * records in the flags of a socket created for that TLSID, so the caller can get the setting without creating a socket.
+ *
+ * Arguments:
+ *    `tls_ctx'	:  The SSL/TLS context corresponding to this process.
+ *    `id'	:  The TLSID, or an empty string for none.
+ *
+ * Returns:
+ *     1	`tls.<id>.plaintext-fallback' is greater than 0, or that setting is absent and
+ *		`tls.plaintext-fallback' is greater than 0
+ *     0	Otherwise
+ */
+extern int		gtm_tls_plaintext_fallback(gtm_tls_ctx_t *tls_ctx, const char *id);
+
 #endif

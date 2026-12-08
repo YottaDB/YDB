@@ -3,7 +3,7 @@
  * Copyright (c) 2006-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2025 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -497,11 +497,10 @@ int gtmsource_get_opt(void)
 			} else
 				renegotiate_interval = DEFAULT_RENEGOTIATE_TIMEOUT; /* Still in minutes */
 			gtmsource_options.renegotiate_interval = renegotiate_interval * 60;	/* Convert to seconds */
-			/* Check if plaintext-fallback mode is specified. Default option is NOPLAINTEXTFALLBACK. */
-			if (CLI_PRESENT == (plaintext_fallback = cli_present("PLAINTEXTFALLBACK")))
-				repl_tls.plaintext_fallback = (plaintext_fallback != CLI_NEGATED);
-			else
-				repl_tls.plaintext_fallback = FALSE;
+			/* Check if -[NO]PLAINTEXTFALLBACK is specified. If not, the TLS configuration file decides. */
+			plaintext_fallback = cli_present("PLAINTEXTFALLBACK");
+			repl_tls.plaintext_fallback_specified = (CLI_ABSENT != plaintext_fallback);
+			repl_tls.plaintext_fallback = (CLI_PRESENT == plaintext_fallback);
 			}
 #		endif
 	}

@@ -27,7 +27,6 @@
 
 /* Needs mdef.h, gdsfhead.h and its dependencies */
 #define JNLPOOL_DUMMY_REG_NAME		"JNLPOOL_REG"
-#define MAX_TLSKEY_LEN			32
 #define MAX_FILTER_CMD_LEN		512
 #define DEFAULT_JNLPOOL_SIZE		(2 << 25)		/* 64MiB */
 #define MIN_JNLPOOL_SIZE		(2 << 19)		/* 1MiB */
@@ -743,7 +742,6 @@ typedef struct
 	char		secondary_instname[MAX_INSTNAME_LEN];	/* instance name specified in -INSTSECONDARY qualifier */
 	char		freeze_comment[MAX_FREEZE_COMMENT_LEN];
 #	ifdef GTM_TLS
-	char		tlsid[MAX_TLSKEY_LEN];
 	int4		renegotiate_interval;
 #	endif
 	int4		send_buffsize;

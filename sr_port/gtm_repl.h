@@ -3,7 +3,7 @@
  * Copyright (c) 2013-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2024 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -30,7 +30,14 @@ typedef enum
 typedef struct repl_tls_info_struct
 {
 	char			id[MAX_TLSID_LEN];
-	boolean_t		plaintext_fallback;
+	boolean_t		plaintext_fallback;		/* The value of the qualifier: TRUE for -PLAINTEXTFALLBACK, FALSE for
+								 * -NOPLAINTEXTFALLBACK. Used only if "plaintext_fallback_specified"
+								 * is TRUE.
+								 */
+	boolean_t		plaintext_fallback_specified;	/* TRUE if -PLAINTEXTFALLBACK or -NOPLAINTEXTFALLBACK is specified */
+	boolean_t		plaintext_fallback_cfg;		/* TRUE if the TLS configuration file allows a plaintext fallback
+								 * for the TLSID in "id". Set once the TLS plugin is initialized.
+								 */
 	boolean_t		enabled;
 	boolean_t		notls_retry;
 	repl_tls_reneg_state	renegotiate_state;
@@ -45,8 +52,9 @@ error_def(ERR_TLSCLOSE);
 #define CLEAR_REPL_TLS_REQUESTED	repl_tls.id[0] = '\0'
 #define REPL_TLS_ENABLED		(repl_tls.enabled)
 #define CLEAR_REPL_TLS_ENABLED		repl_tls.enabled = FALSE
-#define CFG_PLAINTEXT_FALLBACK		((NULL != repl_tls.sock) && (repl_tls.sock->flags & GTMTLS_OP_PLAINTEXT_FALLBACK))
-#define PLAINTEXT_FALLBACK		(repl_tls.plaintext_fallback || CFG_PLAINTEXT_FALLBACK)
+/* -[NO]PLAINTEXTFALLBACK, if specified, overrides the "plaintext-fallback" setting of the TLS configuration file */
+#define PLAINTEXT_FALLBACK		(repl_tls.plaintext_fallback_specified ? repl_tls.plaintext_fallback		\
+										: repl_tls.plaintext_fallback_cfg)
 #define RCVR_SIDE_STR			"Receiver side"
 #define SRC_SIDE_STR			"Source side"
 

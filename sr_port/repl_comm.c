@@ -758,6 +758,10 @@ void repl_do_tls_init(FILE *logfp)
 	} else
 	{
 		assert(NULL != tls_ctx);
+		/* Get the "plaintext-fallback" setting for this TLSID from the TLS configuration file. PLAINTEXT_FALLBACK needs
+		 * the setting also where no TLS socket exists, for example for a TLSCONVSOCK or a REPLNOTLS error.
+		 */
+		repl_tls.plaintext_fallback_cfg = gtm_tls_plaintext_fallback(tls_ctx, repl_tls.id);
 		repl_log(logfp, TRUE, FALSE, "TLS/SSL library for secure communication successfully loaded. ");
 		repl_log(logfp, FALSE, TRUE, "Runtime library version: 0x%08x; FIPS Mode: %s\n",
 				GTMTLS_RUNTIME_LIB_VERSION(tls_ctx),  GTMTLS_IS_FIPS_MODE(tls_ctx) ? "ON" : "OFF");

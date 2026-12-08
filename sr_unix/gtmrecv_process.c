@@ -2611,8 +2611,8 @@ STATICFNDEF boolean_t gtmrecv_exchange_tls_info(uint4 remote_API_ver, uint4 remo
 	if (NULL == (repl_tls.sock = gtm_tls_socket(tls_ctx, repl_tls.sock, gtmrecv_sock_fd, repl_tls.id, flags)))
 	{	/* A NULL return from "gtm_tls_socket()" indicates TLS misconfiguration on the receiver side.
 		 * Therefore, do not accept any new connections as that is going to run into this same code path
-		 * in a loop. Therefore, issue a TLSCONVSOCK error and terminate in case -PLAINTEXTFALLBACK was not
-		 * specified. See https://gitlab.com/YottaDB/DB/YDBTest/-/issues/687#note_3109611733 for more details.
+		 * in a loop. Therefore, issue a TLSCONVSOCK error and terminate unless a plaintext fallback is
+		 * allowed. See https://gitlab.com/YottaDB/DB/YDBTest/-/issues/687#note_3109611733 for more details.
 		 */
 		if (!PLAINTEXT_FALLBACK)
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(6) ERR_TLSCONVSOCK, 0, ERR_TEXT, 2, LEN_AND_STR(gtm_tls_get_error(NULL)));
