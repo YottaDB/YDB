@@ -56,6 +56,9 @@ GBLREF volatile int4		outofband;
 GBLREF lv_val			*active_lv;
 #endif
 
+error_def(ERR_GVIS);
+error_def(ERR_REC2BIG);
+
 /* The global variable destination of ZYENCODE gets one node per chunk of the JSON string, with the chunk number as an added
  * subscript. "gv_currkey" has the destination key, which fits in the region (op_gvname() checked that), but the key with the
  * added subscript might not. Add the number of the last chunk (whose subscript is the longest) to "gv_currkey" and return 0
@@ -82,13 +85,43 @@ STATICFNDEF int zyencode_chunk_key_too_long(unsigned long length, int rec_size)
 	return 0;
 }
 
+/* The global variable destination node of ZYENCODE holds the number of chunks, so a record of the region must have
+ * room for that number as well as for a chunk, and a maximum record size of 0 (which GDE allows) has room for no chunk at all.
+ * Return 0 if the records fit, or else the length of the record that does not fit: the number of chunks, or a 1-byte chunk
+ * if the maximum record size is 0.
+ */
+STATICFNDEF int zyencode_chunk_count_too_long(unsigned long length, int rec_size)
+{
+	int		count_len;
+	unsigned char	buff[MAX_NUM_SIZE];
+
+	assert(0 < length);	/* ydb_encode_s() returns a JSON object, which is at least "{}" */
+	if (0 == rec_size)
+		return 1;
+	count_len = SNPRINTF((char *)buff, MAX_NUM_SIZE, "%lu", (length + rec_size - 1) / rec_size);
+	return (count_len > rec_size) ? count_len : 0;
+}
+
+/* Issue REC2BIG for a record of length "rec_len" that does not fit in the region of the destination key in "gv_currkey" */
+STATICFNDEF void zyencode_issue_rec2big(int rec_len)
+{
+	unsigned char	*end_buff, fmt_buff[MAX_ZWR_KEY_SZ];
+
+	assert(rec_len > gv_cur_region->max_rec_size);
+	assert(KEY_DELIMITER == gv_currkey->base[gv_currkey->end]);
+	end_buff = format_targ_key(fmt_buff, ARRAYSIZE(fmt_buff), gv_currkey, TRUE);
+	gv_currkey->end = 0;	/* to show the key is not valid */
+	RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(10) ERR_REC2BIG, 4, rec_len, (int4)gv_cur_region->max_rec_size,
+				REG_LEN_STR(gv_cur_region), ERR_GVIS, 2, end_buff - fmt_buff, fmt_buff);
+}
+
 void op_zyencode(void)
 {
 	boolean_t		is_base_var;
 	gvname_info		*gblp1, *gblp2;
-	int			key_len;
+	int			key_len, rec_len;
 	int			key_end, dollardata_src, status, cnt_fmt = 0, cnt = 0, cnt_save, size = MAX_ZWR_KEY_SZ, rec_size;
-	unsigned long		length;
+	unsigned long		chunk_cnt, length;
 	unsigned long long	len;
 	lv_val			*dst_lv, *lv, *base_lv, *orig_lv, *src_lv;
 	lvTree			*lvt;
@@ -204,9 +237,10 @@ void op_zyencode(void)
 			address = zyencode_json.address;
 			length = zyencode_json.length;
 			rec_size = gblp1->s_gv_cur_region->max_rec_size;
-			key_len = zyencode_chunk_key_too_long(length, rec_size);
-			if (0 != key_len)
-			{	/* The key of the last chunk is too long, so store no chunk */
+			rec_len = zyencode_chunk_count_too_long(length, rec_size);
+			key_len = (0 != rec_len) ? 0 : zyencode_chunk_key_too_long(length, rec_size);
+			if ((0 != rec_len) || (0 != key_len))
+			{	/* A record or the key of the last chunk is too long, so store no chunk */
 				system_free(zyencode_json.address);
 				zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 				zyencode_json.length = 0;
@@ -214,15 +248,18 @@ void op_zyencode(void)
 					YDB_FREE_BUFFER(&subscripts[i]);
 				POP_MV_STENT();	/* value */
 				zyencode_args = 0;	/* Must reset to zero to reuse zyencode */
-				ISSUE_GVSUBOFLOW_ERROR(gv_currkey, KEY_COMPLETE_TRUE, key_len, gv_cur_region->max_key_size,
-							gv_cur_region);
+				if (0 != rec_len)
+					zyencode_issue_rec2big(rec_len);
+				else
+					ISSUE_GVSUBOFLOW_ERROR(gv_currkey, KEY_COMPLETE_TRUE, key_len, gv_cur_region->max_key_size,
+								gv_cur_region);
 			}
-			cnt = 1;
-			for (unsigned long remain = length; 0 != remain; remain -= value->str.len, cnt++)
+			chunk_cnt = 1;
+			for (unsigned long remain = length; 0 != remain; remain -= value->str.len, chunk_cnt++)
 			{
 				tmp_mval.mvtype = MV_STR;
 				tmp_mval.str.addr = (char *)buff;
-				tmp_mval.str.len = SNPRINTF(tmp_mval.str.addr, MAX_NUM_SIZE, "%d", cnt);
+				tmp_mval.str.len = SNPRINTF(tmp_mval.str.addr, MAX_NUM_SIZE, "%lu", chunk_cnt);
 				mval2subsc(&tmp_mval, gv_currkey, gv_cur_region->std_null_coll);
 				value->mvtype = MV_STR;
 				value->str.len = (rec_size < length) ? rec_size : length;
@@ -234,7 +271,7 @@ void op_zyencode(void)
 			}
 			gv_currkey->base[key_end] = KEY_DELIMITER;
 			value->str.addr = (char *)buff;
-			value->str.len = SNPRINTF(value->str.addr, MAX_NUM_SIZE, "%d", --cnt);
+			value->str.len = SNPRINTF(value->str.addr, MAX_NUM_SIZE, "%lu", --chunk_cnt);
 			op_gvput(value);
 			gvname_env_restore(gblp1);	/* naked indicator is restored into gv_currkey */
 			/* zyencode_json.address was returned by Jansson in ydb_encode_s(), which used the system malloc() */
@@ -565,9 +602,10 @@ void op_zyencode(void)
 			address = zyencode_json.address;
 			length = zyencode_json.length;
 			rec_size = gblp1->s_gv_cur_region->max_rec_size;
-			key_len = zyencode_chunk_key_too_long(length, rec_size);
-			if (0 != key_len)
-			{	/* The key of the last chunk is too long, so store no chunk */
+			rec_len = zyencode_chunk_count_too_long(length, rec_size);
+			key_len = (0 != rec_len) ? 0 : zyencode_chunk_key_too_long(length, rec_size);
+			if ((0 != rec_len) || (0 != key_len))
+			{	/* A record or the key of the last chunk is too long, so store no chunk */
 				system_free(zyencode_json.address);
 				zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 				zyencode_json.length = 0;
@@ -575,15 +613,18 @@ void op_zyencode(void)
 					YDB_FREE_BUFFER(&subscripts[i]);
 				POP_MV_STENT();	/* value */
 				zyencode_args = 0;	/* Must reset to zero to reuse zyencode */
-				ISSUE_GVSUBOFLOW_ERROR(gv_currkey, KEY_COMPLETE_TRUE, key_len, gv_cur_region->max_key_size,
-							gv_cur_region);
+				if (0 != rec_len)
+					zyencode_issue_rec2big(rec_len);
+				else
+					ISSUE_GVSUBOFLOW_ERROR(gv_currkey, KEY_COMPLETE_TRUE, key_len, gv_cur_region->max_key_size,
+								gv_cur_region);
 			}
-			cnt = 1;
-			for (unsigned long remain = length; 0 != remain; remain -= value->str.len, cnt++)
+			chunk_cnt = 1;
+			for (unsigned long remain = length; 0 != remain; remain -= value->str.len, chunk_cnt++)
 			{
 				tmp_mval.mvtype = MV_STR;
 				tmp_mval.str.addr = (char *)buff;
-				tmp_mval.str.len = SNPRINTF(tmp_mval.str.addr, MAX_NUM_SIZE, "%d", cnt);
+				tmp_mval.str.len = SNPRINTF(tmp_mval.str.addr, MAX_NUM_SIZE, "%lu", chunk_cnt);
 				mval2subsc(&tmp_mval, gv_currkey, gv_cur_region->std_null_coll);
 				value->mvtype = MV_STR;
 				value->str.len = (rec_size < length) ? rec_size : length;
@@ -595,7 +636,7 @@ void op_zyencode(void)
 			}
 			gv_currkey->base[key_end] = KEY_DELIMITER;
 			value->str.addr = (char *)buff;
-			value->str.len = SNPRINTF(value->str.addr, MAX_NUM_SIZE, "%d", --cnt);
+			value->str.len = SNPRINTF(value->str.addr, MAX_NUM_SIZE, "%lu", --chunk_cnt);
 			op_gvput(value);
 			gvname_env_restore(gblp1);	/* store destination as naked indicator in gv_currkey */
 			/* zyencode_json.address was returned by Jansson in ydb_encode_s(), which used the system malloc() */

@@ -161,7 +161,7 @@ void op_zydecode(void)
 							POP_MV_STENT();	/* value */
 							zydecode_args = 0;	/* Must reset to zero to reuse zydecode */
 							SNPRINTF(error_str, YDB_MAX_ERRORMSG,
-								"realloc(): %s while allocating %u bytes",
+								"realloc(): %s while allocating %zu bytes",
 								STRERROR(err), realloc_size);
 							rts_error_csa(CSA_ARG(NULL) VARLSTCNT(9) ERR_ZYDECODEINCOMPL, 0,
 								ERR_SYSCALL, 5, RTS_ERROR_STRING(error_str), CALLFROM, err);
@@ -304,7 +304,7 @@ void op_zydecode(void)
 							POP_MV_STENT();	/* value */
 							zydecode_args = 0;	/* Must reset to zero to reuse zydecode */
 							SNPRINTF(error_str, YDB_MAX_ERRORMSG,
-								"realloc(): %s while allocating %u bytes",
+								"realloc(): %s while allocating %zu bytes",
 								STRERROR(err), realloc_size);
 							rts_error_csa(CSA_ARG(NULL) VARLSTCNT(9) ERR_ZYDECODEINCOMPL, 0,
 								ERR_SYSCALL, 5, RTS_ERROR_STRING(error_str), CALLFROM, err);
@@ -435,7 +435,7 @@ void op_zydecode(void)
 							POP_MV_STENT();	/* value */
 							zydecode_args = 0;	/* Must reset to zero to reuse zydecode */
 							SNPRINTF(error_str, YDB_MAX_ERRORMSG,
-								"realloc(): %s while allocating %u bytes",
+								"realloc(): %s while allocating %zu bytes",
 								STRERROR(err), realloc_size);
 							rts_error_csa(CSA_ARG(NULL) VARLSTCNT(9) ERR_ZYDECODEINCOMPL, 0,
 								ERR_SYSCALL, 5, RTS_ERROR_STRING(error_str), CALLFROM, err);
@@ -522,7 +522,7 @@ void op_zydecode(void)
 							/* store destination as naked indicator in gv_currkey */
 							gvname_env_restore(gblp1);
 							SNPRINTF(error_str, YDB_MAX_ERRORMSG,
-								"realloc(): %s while allocating %u bytes",
+								"realloc(): %s while allocating %zu bytes",
 								STRERROR(err), realloc_size);
 							rts_error_csa(CSA_ARG(NULL) VARLSTCNT(9) ERR_ZYDECODEINCOMPL, 0,
 								ERR_SYSCALL, 5, RTS_ERROR_STRING(error_str), CALLFROM, err);
