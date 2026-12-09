@@ -284,6 +284,9 @@ typedef enum {
 						 * SHOWBACKLOG, START (jnlpool_init()) and EDITINSTANCE CLEANSLOTS check that pid
 						 * instead of the pid of a source server that no longer exists. Both act as if that
 						 * process had reused the pid of the source server */
+	WBTEST_SLEEP_BEFORE_T_QREAD_DSK_READ,	/* 418 : t_qread() sleeps WBTEST_T_QREAD_DSK_READ_SLEEP_SECONDS while it holds
+						 * the read lock on the buffer of block ydb_white_box_test_case_count, before
+						 * it reads that block from disk */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {
@@ -293,6 +296,7 @@ enum jnl_cleanup_wbox {
 
 #define	WBTEST_HOLD_FORK_LOCK_MIN_SIZE	(64 * 1024 * 1024)	/* Size of the malloc() that WBTEST_HOLD_FORK_LOCK_IN_MALLOC stops */
 #define	WBTEST_HOLD_FORK_LOCK_SECONDS	5			/* How long WBTEST_HOLD_FORK_LOCK_IN_MALLOC holds the lock */
+#define	WBTEST_T_QREAD_DSK_READ_SLEEP_SECONDS	90	/* Longer than the wait before BUFOWNERSTUCK */
 
 #if defined (DEBUG) && !defined (STATIC_ANALYSIS)
 /* Make sure to setenv ydb_white_box_test_case_count if you are going to use GTM_WHITE_BOX_TEST */

@@ -610,6 +610,8 @@ sm_uc_ptr_t t_qread(block_id blk, sm_int_ptr_t cycle, cache_rec_ptr_ptr_t cr_out
 					for (dummy = 10; dummy; dummy--)
 						LONG_SLEEP(10); /* time for sigterm to take hit before we clear block_now_locked */
 				}
+				if (WBTEST_ENABLED(WBTEST_SLEEP_BEFORE_T_QREAD_DSK_READ) && (ydb_white_box_test_case_count == blk))
+					LONG_SLEEP(WBTEST_T_QREAD_DSK_READ_SLEEP_SECONDS);
 #				endif
 				if (SS_NORMAL != (status = dsk_read(blk, buffaddr, &ondsk_blkver, lcl_blk_free)))
 				{
@@ -864,8 +866,8 @@ sm_uc_ptr_t t_qread(block_id blk, sm_int_ptr_t cycle, cache_rec_ptr_ptr_t cr_out
 							RELEASE_BUFF_READ_LOCK(cr);
 						} else
 						{
-							if (!hold_onto_crit)
-								rel_crit(gv_cur_region);
+							REL_CRIT_IF_NEEDED(csa, gv_cur_region, was_crit, hold_onto_crit);
+							assert(was_crit == csa->now_crit);
 							send_msg_csa(CSA_ARG(csa) VARLSTCNT(4) ERR_DBFILERR, 2,
 									DB_LEN_STR(gv_cur_region));
 							send_msg_csa(CSA_ARG(csa) VARLSTCNT(9) ERR_BUFOWNERSTUCK, 7, process_id,
