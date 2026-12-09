@@ -21,7 +21,7 @@
 #include <gtm_signal.h>
 #include "gtm_string.h"
 #include "gtm_poll.h"
-#include "iott_poll.h"
+#include "poll_outofband.h"
 #include "gtm_stdlib.h"
 
 #include "io.h"
@@ -279,7 +279,7 @@ int	iott_rdone (mint *v, uint8 nsec_timeout)	/* timeout in nanoseconds */
 		poll_fdlist[0].fd = tt_ptr->fildes;
 		poll_fdlist[0].events = POLLIN;
 		poll_nfds = 1;
-		selstat = iott_poll(&poll_fdlist[0], poll_nfds, poll_timeout);
+		selstat = poll_outofband(&poll_fdlist[0], poll_nfds, poll_timeout);
 		HANDLE_EINTR_OUTSIDE_SYSTEM_CALL;
 		if (0 > selstat)
 		{

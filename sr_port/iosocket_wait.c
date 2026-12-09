@@ -31,6 +31,7 @@
 #include "gtm_string.h"
 #include "gtm_unistd.h"
 #include "gtm_poll.h"
+#include "poll_outofband.h"
 
 #ifdef DEBUG_SOCKWAIT
 #include "gtmio.h"
@@ -281,7 +282,7 @@ boolean_t iosocket_wait(io_desc *iod, uint8 nsec_timeout, mval *whatop, mval *ha
 				else
 					poll_timeout = (utimeout.tv_sec * MILLISECS_IN_SEC) +
 						DIVIDE_ROUND_UP(utimeout.tv_nsec, NANOSECS_IN_MSEC);
-				rv = poll(poll_fds, poll_nfds, poll_timeout);
+				rv = poll_outofband(poll_fds, poll_nfds, poll_timeout);
 				if (0 > rv && EINTR == errno)
 				{
 					eintr_handling_check();
