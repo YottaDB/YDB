@@ -59,7 +59,6 @@ STATICDEF	ydb_var_types	decode_type;
 STATICDEF	locale_t	yed_c_locale = (locale_t)0;	/* The C locale; see yed_dl_load() */
 /* What yed_decode_json() allocates, here and not in its frame, so that yed_done_after_zgoto() can free it */
 STATICDEF	json_t		*yed_decode_tree;	/* The Jansson tree of the JSON */
-STATICDEF	char		*yed_decode_pool;	/* The subscript buffers */
 
 STATICFNDCL	inline int		yed_set(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
 						const ydb_buffer_t *value);
@@ -124,7 +123,7 @@ int yed_decode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 
 	SETUP_THREADGBL_ACCESS;
 	YED_INIT(LYDB_RTN_DECODE, m_command);	/* Note: macro could return in case of errors */
-	assert((NULL == yed_decode_tree) && (NULL == yed_decode_pool));	/* No decode can start while another runs */
+	assert(NULL == yed_decode_tree);	/* No decode can start while another runs */
 	ESTABLISH_NORET(ydb_simpleapi_ch, error_encountered);
 	if (error_encountered)
 	{
@@ -171,16 +170,17 @@ int yed_decode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 			key_size = MAX_KEY_SZ;
 	else
 		key_size = YDB_MAX_STR;
-	yed_decode_pool = system_malloc(YDB_MAX_SUBS * key_size);
+	/* No subscript is copied, as ydb_set_s() only reads them. Each of the caller's stays in its buffer, with its
+	 * own len_alloc, so ydb_set_s() checks it as it would in a call from the caller. Each JSON key stays in the
+	 * Jansson tree, and each array index is in a buffer of the yed_decode_array() call that writes it, and
+	 * len_alloc is the limit that yed_decode_object() and yed_decode_array() check those against.
+	 */
 	for (i = 0; YDB_MAX_SUBS > i; i++)
 	{
-		cur_subsarray[i].len_alloc = key_size;
-		cur_subsarray[i].buf_addr = &yed_decode_pool[key_size * i];
 		if (i < subs_used)
-		{
-			cur_subsarray[i].len_used = subsarray[i].len_used;
-			memcpy(cur_subsarray[i].buf_addr, subsarray[i].buf_addr, cur_subsarray[i].len_used);
-		}
+			cur_subsarray[i] = subsarray[i];
+		else
+			cur_subsarray[i].len_alloc = key_size;
 	}
 	/* Jansson only allows an object or an array as the enclosing data type by default */
 	if (JSON_ARRAY == yed_decode_tree->type)	/* array */
@@ -197,8 +197,6 @@ int yed_decode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 /* Frees what yed_decode_json() allocated */
 STATICFNDEF inline void yed_decode_free(void)
 {
-	system_free(yed_decode_pool);
-	yed_decode_pool = NULL;
 	yed_object_decref(yed_decode_tree);
 	yed_decode_tree = NULL;
 }
@@ -315,7 +313,7 @@ STATICFNDEF int yed_decode_object(const ydb_buffer_t *varname, int subs_used, yd
 			else
 			{
 				subsarray[cur_subs_used].len_used = str_size;
-				memcpy(subsarray[cur_subs_used].buf_addr, key, str_size);
+				subsarray[cur_subs_used].buf_addr = (char *)key;
 				cur_subs_used++;
 			}
 		}
@@ -380,24 +378,23 @@ STATICFNDEF int yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb
 	{
 		cur_subs_used = subs_used;
 		/*
-		 * Write the index as this level's subscript. As in yed_decode_object(), where a JSON key longer than
-		 * the subscript buffer issues an error rather than being copied into it, an index that doesn't fit
-		 * issues an error rather than being written past the buffer.
+		 * Write the index, which is this level's subscript, in this call's own buffer. An index longer than the
+		 * limit in len_alloc issues an error, as a JSON key does in yed_decode_object().
 		 *
-		 * The buffer holds YDB_MAX_STR bytes for a local and MAX_KEY_SZ for a global if not called by
-		 * op_zydecode(), both of which hold any index, as a size_t has at most MAX_DIGITS_IN_INT8 digits. For a
-		 * global, if called by op_zydecode(), it holds only the region's key size, which can be as small as 3
+		 * The limit is YDB_MAX_STR bytes for a local and MAX_KEY_SZ for a global if not called by
+		 * op_zydecode(), both of which allow any index, as a size_t has at most MAX_DIGITS_IN_INT8 digits. For
+		 * a global, if called by op_zydecode(), it is only the region's key size, which can be as small as 3
 		 * bytes. The key also holds the global's name, the subscripts before this one, and a delimiter after
 		 * each, so ydb_set_s() usually issues GVSUBOFLOW for an earlier element before the index outgrows the
-		 * buffer. But a key holds a number in about half as many bytes as it has digits, so with enough
-		 * elements, an index can still fit in the key and not in the buffer.
+		 * limit. But a key holds a number in about half as many bytes as it has digits, so with enough
+		 * elements, an index can still fit in the key and be over the limit.
 		 */
 		len = (int)(i2ascl((uchar_ptr_t)subscript, i) - (uchar_ptr_t)subscript);
 		if (subsarray[cur_subs_used].len_alloc < len)
 			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_PARAMINVALID, 4,
 				LEN_AND_LIT("buf_addr is too small for at least 1 array index in JSON input"),
 				LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_DECODE)));
-		memcpy(subsarray[cur_subs_used].buf_addr, subscript, len);
+		subsarray[cur_subs_used].buf_addr = subscript;
 		subsarray[cur_subs_used].len_used = len;
 		cur_subs_used++;
 		value = yed_get_arr_value(jansson_object, i);
