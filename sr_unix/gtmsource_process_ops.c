@@ -1407,6 +1407,14 @@ boolean_t gtmsource_exchange_tls_info(void)
 		if (SS_NORMAL == status)
 		{
 			repl_log(gtmsource_log_fp, TRUE, TRUE, "Secure communication enabled using TLS/SSL protocol\n");
+#			ifdef DEBUG
+			if (WBTEST_ENABLED(WBTEST_TLS_SRC_SLEEP_AFTER_HANDSHAKE))
+			{
+				repl_log(gtmsource_log_fp, TRUE, TRUE, "WBTEST_TLS_SRC_SLEEP_AFTER_HANDSHAKE : sleeping %d milliseconds\n",
+					WBTEST_TLS_SRC_SLEEP_AFTER_HANDSHAKE_MSEC);
+				LONG_SLEEP_MSEC(WBTEST_TLS_SRC_SLEEP_AFTER_HANDSHAKE_MSEC);
+			}
+#			endif
 			return TRUE;
 		} else if (REPL_CONN_RESET(status))
 		{

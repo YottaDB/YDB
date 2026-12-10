@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2021 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2021-2026 YottaDB LLC and/or its subsidiaries.	*
  *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
@@ -107,6 +107,8 @@ for (msg_ptr = (unsigned char *)(BUFF), recvd_len = 0, recvd_this_iter = torecv_
 
 #define GTMSOURCE_IDLE_POLL_WAIT	10			/* 10ms sleep in case nothing sent to the other side */
 #define REPL_POLL_WAIT			(MILLISECS_IN_SEC - 1)	/* Maximum time (in ms) for select()/poll() to timeout */
+#define REPL_TLS_ALERT_DRAIN_BUFF_SIZE	4096		/* Size of the buffer that "repl_close_after_tls_alert" reads into */
+#define REPL_TLS_ALERT_DRAIN_MAX	(1024 * 1024)	/* Most bytes that "repl_close_after_tls_alert" reads */
 #define REPL_POLL_NOWAIT		0			/* Forces poll()/select() to return immediately */
 #define REPL_INVALID_POLL_DIRECTION	-1
 #define REPL_POLLIN			1
@@ -138,6 +140,9 @@ int fd_ioready(int sock_fd, int poll_direction, int timeout);
 int repl_send(int sock_fd, unsigned char *buff, int *send_len, int timeout GTMTLS_ONLY_COMMA(int *poll_direction));
 int repl_recv(int sock_fd, unsigned char *buff, int *recv_len, int timeout GTMTLS_ONLY_COMMA(int *poll_direction));
 int repl_close(int *sock_fd);
+#ifdef GTM_TLS
+int repl_close_after_tls_alert(int *sock_fd);
+#endif
 int get_send_sock_buff_size(int sockfd, int *buflen);
 int get_recv_sock_buff_size(int sockfd, int *buflen);
 int set_send_sock_buff_size(int sockfd, int buflen);

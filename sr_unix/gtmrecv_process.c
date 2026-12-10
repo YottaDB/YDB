@@ -2592,7 +2592,7 @@ STATICFNDEF boolean_t gtmrecv_exchange_tls_info(uint4 remote_API_ver, uint4 remo
 	int			errlen, poll_dir, status;
 	static int		flags = GTMTLS_OP_FORCE_VERIFY_PEER | GTMTLS_OP_RENEGOTIATE_REQUESTED;
 	char			*errp;
-	boolean_t		pha_fallback;
+	boolean_t		pha_fallback, handshake_failed = FALSE;
 	repl_tlsinfo_msg_t	reply;
 
 	reply.type = REPL_TLS_INFO;
@@ -2650,6 +2650,7 @@ STATICFNDEF boolean_t gtmrecv_exchange_tls_info(uint4 remote_API_ver, uint4 remo
 		if (OUT_BUFF_SIZE > (errlen = strlen(errp))) /* Append version information in one message */
 			snprintf(errp + errlen, OUT_BUFF_SIZE - errlen, "; Local API:0x%08x, LIB:0x%08x; Remote API:0x%08x, LIB:0x%08x",
 					GTM_TLS_API_VERSION, (uint4)tls_ctx->runtime_version, remote_API_ver, remote_lib_ver);
+		handshake_failed = TRUE;
 		pha_fallback = ((GTMTLS_OP_PHA_EXT_FALLBACK & repl_tls.sock->flags) && (-2 == status)
 					&& !(GTMTLS_OP_PHA_EXT_NOT_RECEIVED & flags));
 		gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(6) /* Plaintext/PHA fallback issue a WARNING */
@@ -2665,13 +2666,16 @@ STATICFNDEF boolean_t gtmrecv_exchange_tls_info(uint4 remote_API_ver, uint4 remo
 						"attempt.\n");
 				flags |= GTMTLS_OP_PHA_EXT_NOT_RECEIVED;
 			}
-			repl_close(&gtmrecv_sock_fd);
+			repl_close_after_tls_alert(&gtmrecv_sock_fd);
 			repl_connection_reset = TRUE;
 			return FALSE;
 		}
 	}
 	repl_log(gtmrecv_log_fp, TRUE, TRUE, "Plaintext fallback enabled. Closing and reconnecting without TLS/SSL.\n");
-	repl_close(&gtmrecv_sock_fd);
+	if (handshake_failed)
+		repl_close_after_tls_alert(&gtmrecv_sock_fd);
+	else
+		repl_close(&gtmrecv_sock_fd);
 	repl_connection_reset = TRUE;
 	CLEAR_REPL_TLS_REQUESTED; /* As if -tlsid qualifier was never specified. */
 	return FALSE;

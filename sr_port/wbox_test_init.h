@@ -287,6 +287,10 @@ typedef enum {
 	WBTEST_SLEEP_BEFORE_T_QREAD_DSK_READ,	/* 418 : t_qread() sleeps WBTEST_T_QREAD_DSK_READ_SLEEP_SECONDS while it holds
 						 * the read lock on the buffer of block ydb_white_box_test_case_count, before
 						 * it reads that block from disk */
+	WBTEST_TLS_SRC_SLEEP_AFTER_HANDSHAKE,	/* 419 : The Source Server sleeps WBTEST_TLS_SRC_SLEEP_AFTER_HANDSHAKE_MSEC
+						 * milliseconds after its side of a TLS/SSL handshake completes, so a Receiver
+						 * Server that rejects its certificate (with TLS 1.3, after that point) closes
+						 * the connection before the Source Server sends its next message */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {
@@ -297,6 +301,7 @@ enum jnl_cleanup_wbox {
 #define	WBTEST_HOLD_FORK_LOCK_MIN_SIZE	(64 * 1024 * 1024)	/* Size of the malloc() that WBTEST_HOLD_FORK_LOCK_IN_MALLOC stops */
 #define	WBTEST_HOLD_FORK_LOCK_SECONDS	5			/* How long WBTEST_HOLD_FORK_LOCK_IN_MALLOC holds the lock */
 #define	WBTEST_T_QREAD_DSK_READ_SLEEP_SECONDS	90	/* Longer than the wait before BUFOWNERSTUCK */
+#define	WBTEST_TLS_SRC_SLEEP_AFTER_HANDSHAKE_MSEC	500	/* How long WBTEST_TLS_SRC_SLEEP_AFTER_HANDSHAKE sleeps */
 
 #if defined (DEBUG) && !defined (STATIC_ANALYSIS)
 /* Make sure to setenv ydb_white_box_test_case_count if you are going to use GTM_WHITE_BOX_TEST */

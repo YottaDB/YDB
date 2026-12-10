@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2024 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2025 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -513,6 +513,76 @@ int repl_close(int *sock_fd)
 		CLOSEFILE_RESET(*sock_fd, status);	/* resets "*sock_fd" to FD_INVALID */
 	return (0 == status ? 0 : ERRNO);
 }
+
+#ifdef GTM_TLS
+/* Close the connection after a failed TLS/SSL handshake, for which the TLS/SSL layer has sent an alert to the remote side.
+ * If the socket still holds data that the remote side sent and this process did not read (with TLS 1.3, for example the end
+ * of the handshake of the remote side and its first replication message), closing the socket makes the kernel reset the
+ * connection. The remote side can then get a connection reset error before it reads the alert, and so not know that the
+ * handshake failed. So stop sending, and read and discard what the remote side sends, until it closes the connection, an
+ * error occurs, REPL_POLL_WAIT milliseconds have passed in total, or REPL_TLS_ALERT_DRAIN_MAX bytes have been read.
+ * A Source Server that reads the alert closes the connection at once, but this process cannot count on that: a Source
+ * Server that is stopped or hung never reads the alert, a crashed host or a broken network never sends the end of the
+ * connection, and a process that is not a Source Server has no reason to close it. Without the time limit, any of these
+ * would keep this process here, and not accepting connections, for as long as it lasts. The limit is on the total time
+ * and not on the time between reads, so that a remote side that keeps sending a little data cannot extend it. If the
+ * limit is reached, closing the socket resets the connection, as it did before this function existed.
+ */
+int repl_close_after_tls_alert(int *sock_fd)
+{
+	char		discard[REPL_TLS_ALERT_DRAIN_BUFF_SIZE];
+	int		io_ready, save_errno, total = 0;
+	ssize_t		bytes_recvd;
+	struct timespec	now;
+	gtm_uint64_t	start_msec, elapsed_msec;
+
+	/* Release the TLS/SSL connection here, before the "shutdown()" below, instead of leaving that to the "repl_close()"
+	 * call at the end of this function. When the handshake completed (the post-handshake authentication fallback),
+	 * releasing the TLS/SSL connection sends a "close notify" alert, which cannot be sent once "shutdown(SHUT_WR)" has
+	 * closed the sending side. "repl_close()" then finds no TLS/SSL connection to release.
+	 */
+	if ((NULL != repl_tls.sock) && (NULL != repl_tls.sock->ssl))
+	{
+		assert(REPL_TLS_REQUESTED);
+		gtm_tls_socket_close(repl_tls.sock);
+		assert(NULL == repl_tls.sock->ssl);
+	}
+	if ((FD_INVALID != *sock_fd) && (0 == shutdown(*sock_fd, SHUT_WR)))
+	{
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		start_msec = ((gtm_uint64_t)now.tv_sec * MILLISECS_IN_SEC) + (now.tv_nsec / NANOSECS_IN_MSEC);
+		while (REPL_TLS_ALERT_DRAIN_MAX > total)
+		{
+			clock_gettime(CLOCK_MONOTONIC, &now);
+			elapsed_msec = ((gtm_uint64_t)now.tv_sec * MILLISECS_IN_SEC) + (now.tv_nsec / NANOSECS_IN_MSEC)
+					- start_msec;
+			if (REPL_POLL_WAIT <= elapsed_msec)
+				break;	/* REPL_POLL_WAIT milliseconds have passed in total */
+			if (0 >= (io_ready = fd_ioready(*sock_fd, REPL_POLLIN, (int)(REPL_POLL_WAIT - elapsed_msec))))
+				break;	/* no data in the time left, or poll() failed */
+			bytes_recvd = recv(*sock_fd, discard, SIZEOF(discard), MSG_DONTWAIT);	/* BYPASSOK(recv) */
+			if (0 < bytes_recvd)
+			{
+				total += (int)bytes_recvd;
+				continue;
+			}
+			if (0 == bytes_recvd)
+				break;	/* the remote side closed the connection */
+			save_errno = ERRNO;
+			if (EINTR == save_errno)
+			{
+				eintr_handling_check();
+				continue;
+			}
+			HANDLE_EINTR_OUTSIDE_SYSTEM_CALL;
+			if ((EAGAIN == save_errno) || (EWOULDBLOCK == save_errno))
+				continue;
+			break;	/* for example ECONNRESET */
+		}
+	}
+	return repl_close(sock_fd);
+}
+#endif
 
 static int get_sock_buff_size(int sockfd, int *buffsize, int which_buf)
 {
