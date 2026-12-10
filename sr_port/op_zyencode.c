@@ -59,6 +59,10 @@ GBLREF lv_val			*active_lv;
 error_def(ERR_GVIS);
 error_def(ERR_REC2BIG);
 
+STATICFNDCL	int			zyencode_chunk_key_too_long(unsigned long length, int rec_size);
+STATICFNDCL	inline int		zyencode_chunk_count_too_long(unsigned long length, int rec_size);
+STATICFNDCL	void			zyencode_issue_rec2big(int rec_len);
+
 /* The global variable destination of ZYENCODE gets one node per chunk of the JSON string, with the chunk number as an added
  * subscript. "gv_currkey" has the destination key, which fits in the region (op_gvname() checked that), but the key with the
  * added subscript might not. Add the chunk number whose subscript is the longest to "gv_currkey" and return 0 if that key
@@ -284,7 +288,7 @@ void op_zyencode(void)
 			value->str.len = SNPRINTF(value->str.addr, MAX_NUM_SIZE, "%lu", --chunk_cnt);
 			op_gvput(value);
 			gvname_env_restore(gblp1);	/* naked indicator is restored into gv_currkey */
-			/* zyencode_json.address was returned by Jansson in yed_encode_json(), which used the system malloc() */
+			/* yed_encode_json() allocated zyencode_json.address with the system malloc() and realloc() */
 			system_free(zyencode_json.address);	/* free after we store the chunk number in op_gvput */
 			zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 			zyencode_json.length = 0;
@@ -391,7 +395,7 @@ void op_zyencode(void)
 				length -= value->str.len;
 				address += value->str.len;
 			}
-			/* zyencode_json.address was returned by Jansson in yed_encode_json(), which used the system malloc() */
+			/* yed_encode_json() allocated zyencode_json.address with the system malloc() and realloc() */
 			system_free(zyencode_json.address);
 			zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 			zyencode_json.length = 0;
@@ -524,7 +528,7 @@ void op_zyencode(void)
 				length -= value->str.len;
 				address += value->str.len;
 			}
-			/* zyencode_json.address was returned by Jansson in yed_encode_json(), which used the system malloc() */
+			/* yed_encode_json() allocated zyencode_json.address with the system malloc() and realloc() */
 			system_free(zyencode_json.address);
 			zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 			zyencode_json.length = 0;
@@ -652,7 +656,7 @@ void op_zyencode(void)
 			value->str.len = SNPRINTF(value->str.addr, MAX_NUM_SIZE, "%lu", --chunk_cnt);
 			op_gvput(value);
 			gvname_env_restore(gblp1);	/* store destination as naked indicator in gv_currkey */
-			/* zyencode_json.address was returned by Jansson in yed_encode_json(), which used the system malloc() */
+			/* yed_encode_json() allocated zyencode_json.address with the system malloc() and realloc() */
 			system_free(zyencode_json.address);	/* free after we store the chunk number in op_gvput */
 			zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 			zyencode_json.length = 0;

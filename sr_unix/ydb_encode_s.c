@@ -31,6 +31,17 @@ STATICDEF	int		key_size;
 
 STATICDEF	boolean_t	yed_full_precision;	/* Write reals with YED_MAX_PRECISION; see yed_encode_json() */
 
+#define	YED_DUMP_SIZE	4096	/* Size of the buffer that yed_dump_append() starts the JSON in */
+
+typedef struct
+{
+	char	*buf;		/* The JSON written so far, in a buffer from system_malloc() */
+	size_t	used;		/* Bytes of JSON in buf */
+	size_t	size;		/* Bytes allocated for buf */
+	size_t	failed_size;	/* Bytes that realloc() could not allocate, or 0 */
+	int	failed_errno;	/* errno from that realloc() */
+} yed_dump_t;
+
 STATICFNDCL	inline int		yed_data(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
 						unsigned int *ret_value);
 STATICFNDCL	inline int		yed_get(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
@@ -64,8 +75,9 @@ STATICFNDCL	inline boolean_t	yed_is_descendant_of(int subs_used, const ydb_buffe
 						ydb_buffer_t *next_subsarray);
 STATICFNDCL	inline boolean_t	yed_same_node_next(int cur_subs_used, const ydb_buffer_t *cur_subsarray, int next_subs_used,
 						ydb_buffer_t *next_subsarray);
-STATICFNDCL	inline void		yed_shorten_reals(char *json);
+STATICFNDCL	inline size_t		yed_shorten_reals(char *json);
 STATICFNDCL	inline char		*yed_node_name(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray);
+STATICFNDCL	int			yed_dump_append(const char *piece, size_t len, void *data);
 
 /*
  * Routine to encode a local or global in to a formatted string
@@ -237,7 +249,9 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 		YED_DONE(m_command);
 		return status;
 	}
-	/* Jansson will return a buffer, which we will later have to free. Jansson writes every real in it with the same
+	/* json_dump_callback() writes the JSON in pieces, which yed_dump_append() adds to a buffer that realloc() grows
+	 * in place when it can, and the buffer is then cut to the length of the JSON, so it is returned without a copy
+	 * and is no longer than it needs to be. The caller frees it. Jansson writes every real in it with the same
 	 * precision. While the tree was built above, yed_value_type() and yed_is_prefixed_real() set yed_full_precision
 	 * if any real needs more than YED_PRECISION significant digits or is subnormal, as a subnormal double can have
 	 * fewer. If yed_full_precision is FALSE, write every real with YED_PRECISION. If it is TRUE, write every real
@@ -245,14 +259,47 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 	 * fewest digits it needs. From Jansson 2.14.1, a precision of 0, the default, writes each real with the fewest
 	 * digits it needs, but earlier versions write 17 digits by default.
 	 */
-	ret_value->address = yed_dump_json(jansson_object,
-				JSON_REAL_PRECISION(yed_full_precision ? YED_MAX_PRECISION : YED_PRECISION));
-	if (NULL == ret_value->address)
-		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_JANSSONINVALIDJSON, 4,
-			LEN_AND_LIT("Empty JSON returned"), LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_ENCODE)));
+	{
+		yed_dump_t	dump;
+		intrpt_state_t	prev_intrpt_state;
+		char		*buf, error_str[YDB_MAX_ERRORMSG];
+
+		dump.size = YED_DUMP_SIZE;
+		dump.used = dump.failed_size = 0;
+		dump.buf = system_malloc(dump.size);
+		/* Jansson ignores what yed_dump_append() returns for the key of an object, and goes on without the key,
+		 * so failed_size, and not only what json_dump_callback() returns, shows that the JSON is not whole
+		 */
+		if ((0 != yed_dump_json(jansson_object, yed_dump_append, &dump,
+				JSON_REAL_PRECISION(yed_full_precision ? YED_MAX_PRECISION : YED_PRECISION)))
+			|| (0 != dump.failed_size))
+		{
+			system_free(dump.buf);
+			if (0 != dump.failed_size)
+			{
+				SNPRINTF(error_str, SIZEOF(error_str), "realloc(): %s while allocating %llu bytes",
+					STRERROR(dump.failed_errno), (unsigned long long)dump.failed_size);
+				rts_error_csa(CSA_ARG(NULL) VARLSTCNT(8) ERR_SYSCALL, 5, RTS_ERROR_STRING(error_str), CALLFROM,
+					dump.failed_errno);
+			}
+			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_JANSSONINVALIDJSON, 4,
+				LEN_AND_LIT("Empty JSON returned"), LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_ENCODE)));
+		}
+		dump.buf[dump.used] = '\0';
+		if ((dump.used + 1) < dump.size)
+		{	/* Give back what growing the buffer left unused */
+			DEFER_INTERRUPTS(INTRPT_IN_FUNC_WITH_MALLOC, prev_intrpt_state);
+			buf = realloc(dump.buf, dump.used + 1);
+			ENABLE_INTERRUPTS(INTRPT_IN_FUNC_WITH_MALLOC, prev_intrpt_state);
+			if (NULL != buf)
+				dump.buf = buf;
+		}
+		ret_value->address = dump.buf;
+		ret_value->length = dump.used;
+	}
 	if (yed_full_precision)
-		yed_shorten_reals(ret_value->address);
-	ret_value->length = strlen(ret_value->address);
+		ret_value->length = yed_shorten_reals(ret_value->address);
+	assert(strlen(ret_value->address) == ret_value->length);
 	yed_object_decref(jansson_object);
 	yed_encode_running = FALSE;
 	REVERT;
@@ -1109,9 +1156,9 @@ STATICFNDEF inline boolean_t yed_is_prefixed_real(ydb_buffer_t buff, double *val
  * 1.234567890123456e16. A real is a number outside a string that has a decimal point or an exponent, as Jansson writes
  * every real with one, even one with an integer value, such as 5000.0, and never writes an integer with one. The new
  * form is written the way Jansson writes a real: "%g", with ".0" added if it has neither, and no "+" or leading zeros
- * in the exponent.
+ * in the exponent. Returns the length of json after the rewrite.
  */
-STATICFNDEF inline void yed_shorten_reals(char *json)
+STATICFNDEF inline size_t yed_shorten_reals(char *json)
 {
 	char		*in, *out, *end, *src, *dst, number[MAX_NUM_SIZE];
 	boolean_t	in_string = FALSE, real;
@@ -1174,6 +1221,7 @@ STATICFNDEF inline void yed_shorten_reals(char *json)
 			*out++ = *in++;
 	}
 	*out = YED_NUL;
+	return (size_t)(out - json);
 }
 
 /*
@@ -1307,4 +1355,42 @@ STATICFNDEF inline char *yed_node_name(const ydb_buffer_t *varname, int subs_use
 		*end++ = ')';
 	*end = YED_NUL;
 	return name;
+}
+
+/*
+ * Called by json_dump_callback() for each piece of the JSON it writes. Appends the piece to the buffer in data, which
+ * is a yed_dump_t, and when the buffer has no room for it and a NUL after it, makes the buffer at least twice as long,
+ * so it is grown only a few times. A piece longer than that gets room for itself and YED_DUMP_SIZE bytes more, for the
+ * pieces after it, such as the quote that ends a long string. realloc() can grow the buffer where it is, without
+ * copying it, when the memory after it is free. If realloc() fails, the buffer is left as it was, the size and errno
+ * are saved for yed_encode_json() to report, and it returns -1, which has json_dump_callback() stop and return -1,
+ * except for the key of an object, which Jansson leaves out before it goes on with the rest of the JSON.
+ */
+STATICFNDEF int yed_dump_append(const char *piece, size_t len, void *data)
+{
+	yed_dump_t	*dump = data;
+	intrpt_state_t	prev_intrpt_state;
+	char		*buf;
+	size_t		size;
+	int		save_errno;
+
+	if ((dump->used + len) >= dump->size)
+	{
+		size = MAX(2 * dump->size, dump->used + len + YED_DUMP_SIZE);
+		DEFER_INTERRUPTS(INTRPT_IN_FUNC_WITH_MALLOC, prev_intrpt_state);
+		buf = realloc(dump->buf, size);
+		save_errno = errno;
+		ENABLE_INTERRUPTS(INTRPT_IN_FUNC_WITH_MALLOC, prev_intrpt_state);
+		if (NULL == buf)
+		{
+			dump->failed_size = size;
+			dump->failed_errno = save_errno;
+			return -1;
+		}
+		dump->buf = buf;
+		dump->size = size;
+	}
+	memcpy(dump->buf + dump->used, piece, len);
+	dump->used += len;
+	return 0;
 }

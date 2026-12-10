@@ -50,7 +50,7 @@ MBSTART {															\
 	zydecode_json.length = 0;												\
 	if (NULL != zyencode_json.address)											\
 	{															\
-		system_free(zyencode_json.address);	/* Created by Jansson in yed_encode_json() */				\
+		system_free(zyencode_json.address);	/* Created by yed_encode_json() */					\
 		zyencode_json.address = NULL;											\
 	}															\
 	zyencode_json.length = 0;												\
@@ -135,8 +135,9 @@ MBSTART {															\
 	}															\
 } MBEND
 
-/* Construct stacked error objects out of nested errors returned from yed_decode_json() and yed_encode_json(),
- * called by the runtime commands, ZYENCODE or ZYDECODE.
+/* Construct stacked error objects out of nested errors returned from yed_decode_json() and yed_encode_json(), called by
+ * the runtime commands, ZYENCODE or ZYDECODE. An error with arguments that they can return needs a case below that gets
+ * the arguments from $ZSTATUS, as the default case issues the error without them.
  *	STATUS is the status error code for the error being parsed and re-thrown
  *	ERRCODE is which *INCOMPL error begins the stacked error object
  */
@@ -288,6 +289,32 @@ MBSTART {															\
 		case YDB_ERR_MALLOCCRIT:											\
 			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERRCODE, 0, -STATUS, 2,					\
 				gtmMallocErrorSize, gtmMallocErrorCallerid);							\
+			break;													\
+		case YDB_ERR_SYSCALL:												\
+			/* NOTE: This might need to change if the ERR_SYSCALL format changes */					\
+			/* we need to get at the dynamic data represented by !AD, !AD, and !UL, and at the errno after		\
+			 * it, to stack the errors correctly									\
+			 */													\
+			zs1 = strstr(zstatus, "system call ");									\
+			if (NULL == zs1)											\
+				break;												\
+			zs1 += 12;	/* move to end of substring */								\
+			zs2 = strstr(zs1, " -- called from module ");								\
+			if (NULL == zs2)											\
+				break;												\
+			zs3 = zs2 + 23;	/* move to end of substring */								\
+			zs4 = strstr(zs3, " at line ");										\
+			if (NULL == zs4)											\
+				break;												\
+			*zs2 = *zs4 = '\0';	/* turn substring pointers in to C strings */					\
+			len1 = STRTOU64L(zs4 + 9, NULL, 10);	/* the line number */						\
+			zs4 = strstr(zs4 + 9, "%SYSTEM-E-ENO");									\
+			if (NULL == zs4)											\
+				rts_error_csa(CSA_ARG(NULL) VARLSTCNT(9) ERRCODE, 0, -STATUS, 5, LEN_AND_STR(zs1),		\
+					LEN_AND_STR(zs3), (int)len1);								\
+			len2 = STRTOU64L(zs4 + 13, NULL, 10);	/* the errno */							\
+			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(10) ERRCODE, 0, -STATUS, 5, LEN_AND_STR(zs1),			\
+				LEN_AND_STR(zs3), (int)len1, (int)len2);							\
 			break;													\
 		default:													\
 			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(3) ERRCODE, 0, -STATUS);						\

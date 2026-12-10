@@ -37,7 +37,7 @@ GBLDEF	json_t		*(*yed_new_object)(void),
 			*(*yed_new_true)(void),
 			*(*yed_new_false)(void),
 			*(*yed_new_null)(void);
-GBLDEF	char		*(*yed_dump_json)(const json_t *, size_t);
+GBLDEF	int		(*yed_dump_json)(const json_t *, json_dump_callback_t, void *, size_t);
 GBLDEF	int		(*yed_set_object)(json_t *, const char *, json_t *),
 			(*yed_set_array)(json_t *, json_t *);
 
