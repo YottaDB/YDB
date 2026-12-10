@@ -3,7 +3,7 @@
  * Copyright (c) 2014-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2025 YottaDB LLC and/or its subsidiaries. *
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries. *
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -337,7 +337,7 @@ ioerr:
 	iod->dollar.za = ZA_IO_ERR;
 	SET_DOLLARDEVICE_ONECOMMA_STRERROR(iod, save_errno);
 	if (socketptr->ioerror)
-		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(4) ERR_SOCKPASS, 0, save_errno, 0);
+		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(3) ERR_SOCKPASS, 0, save_errno);
 	REVERT_GTMIO_CH(&iod->pair, ch_set);
 	return;
 }
@@ -652,7 +652,7 @@ ioerr:
 		iod->dollar.za = ZA_IO_ERR;
 		SET_DOLLARDEVICE_ONECOMMA_STRERROR(iod, save_errno);
 		if (socketptr->ioerror)
-			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(4) ERR_SOCKACCEPT, 0, save_errno, 0);
+			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(3) ERR_SOCKACCEPT, 0, save_errno);
 	}
 	REVERT_GTMIO_CH(&iod->pair, ch_set);
 	return;
