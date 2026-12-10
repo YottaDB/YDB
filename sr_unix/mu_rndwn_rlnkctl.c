@@ -3,7 +3,7 @@
  * Copyright (c) 2014-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -101,7 +101,12 @@ void mu_rndwn_rlnkctl(void)
 		{	/* Go through each object directory in our array to run down its relinkctl file. */
 			assert((ZRO_TYPE_OBJECT == op->type) || (ZRO_TYPE_OBJLIB == op->type));
 			if (ZRO_TYPE_OBJLIB == op->type)
-				continue;			/* We only deal with object directories in this loop */
+			{	/* We only deal with object directories in this loop. A shared library has only this one entry,
+				 * so move to the entry of the next object directory or shared library.
+				 */
+				op++;
+				continue;
+			}
 			/* Currently the count field of object directory entries is either unused (with the value of 0) or marked as
 			 * autorelink-enabled (only in case of MUPIP RUNDOWN -RELINKCTL). Assert that.
 			 */

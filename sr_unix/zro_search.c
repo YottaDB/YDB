@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2021 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2023 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -267,7 +267,12 @@ zro_hist *zro_search_hist(char *objnamebuf, zro_ent **objdir)
 	{	/* Once through each zro_ent block in our array only looking at object directory type entries */
 		assert((ZRO_TYPE_OBJECT == op->type) || (ZRO_TYPE_OBJLIB == op->type));
 		if (ZRO_TYPE_OBJLIB == op->type)
-			continue;			/* We only deal with object directories in this loop */
+		{	/* We only deal with object directories in this loop. A shared library has only this one entry,
+			 * so move to the entry of the next object directory or shared library.
+			 */
+			op++;
+			continue;
+		}
 		/* If this directory is autorelink enabled, add it to the history */
 		if (NULL != op->relinkctl_sgmaddr)
 			zro_record_zhist(zhent++, op, &rtnname);
