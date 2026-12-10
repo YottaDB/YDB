@@ -440,6 +440,28 @@ endforeach()
 
 add_custom_target(gen_export DEPENDS ydbexe_symbols.export yottadb_symbols.export)
 
+# The assembler sources include .si files with the assembler's .include directive, which the CMake dependency
+# scanner does not recognize. So make every assembler object depend on every .si file of the build. Otherwise an
+# object is not rebuilt when an included .si file changes, such as gtm_threadgbl_deftypes_asm.si, which is
+# regenerated with new offsets whenever a THREADGBLDEF is added or removed.
+set(asm_includes ${YDB_BINARY_DIR}/${gtmthreadgblasmfile})
+foreach(src ${sources_used})
+  if("${src}" MATCHES "\\.si$")
+    list(APPEND asm_includes ${src})
+  endif()
+endforeach()
+list(REMOVE_DUPLICATES asm_includes)
+foreach(lib
+  mumps
+  ${extralibs}
+  )
+  foreach(src ${lib${lib}_SOURCES})
+    if("${src}" MATCHES "\\.s$")
+      set_property(SOURCE ${src} APPEND PROPERTY OBJECT_DEPENDS ${asm_includes})
+    endif()
+  endforeach()
+endforeach()
+
 foreach(lib
   mumps
   ${extralibs}
