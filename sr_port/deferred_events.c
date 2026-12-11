@@ -119,9 +119,14 @@ boolean_t xfer_set_handlers(int4  event_type, int4 param_val, boolean_t popped_e
 			if ((no_event != e_type) && (e_type != event_type))
 			{
 				if (not_in_play != TAREF1(save_xfer_root, e_type).event_state)
-				{	/* give previously enqueued event priority */
+				{	/* Give the previously enqueued event priority. The code below acts on the event in "entry"
+					 * with "param_val", so they must be those of the popped event too. The incoming event stays
+					 * in the queue.
+					 */
 					assert(queued == TAREF1(save_xfer_root, event_type).event_state);
 					event_type = e_type;
+					entry = &TAREF1(save_xfer_root, event_type);
+					param_val = pv;
 				} else
 					assert(FALSE);	/* the dequeued item should be active, but is not!!! */
 				DBGDFRDEVNT((stderr, "%d %s: xfer_set_handlers - popped event_type = %d\n", __LINE__, __FILE__,
