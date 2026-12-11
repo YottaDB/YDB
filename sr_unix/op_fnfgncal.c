@@ -927,8 +927,8 @@ STATICFNDEF void op_fgnjavacal(mval *dst, mval *package, mval *extref, uint4 mas
 	va_end(var_copy);
 	param_list->n = argcnt + 3;		/* Take care of the three implicit parameters. */
 	VERIFY_STORAGE_CHAINS;
-	if (!entry_ptr->ext_call_behaviors[TPNOTACIDSAFE])
-	{	/* An external routine declared TPNOTACIDSAFE is short and does not block, so the final retry keeps crit
+	if (!entry_ptr->ext_call_behaviors[TPACIDSAFE])
+	{	/* An external routine declared TPACIDSAFE is short and does not block, so the final retry keeps crit
 		 * across the call instead of releasing crit (and later issuing TPNOTACID) as for any other external call.
 		 */
 		TPNOTACID_CHECK(EXCALLSTR);
@@ -1443,8 +1443,8 @@ void op_fnfgncal(uint4 n_mvals, mval *dst, mval *package, mval *extref, uint4 ma
 	va_end(var);
 	param_list->n = argcnt;
 	VERIFY_STORAGE_CHAINS;
-	if (!entry_ptr->ext_call_behaviors[TPNOTACIDSAFE])
-	{	/* An external routine declared TPNOTACIDSAFE is short and does not block, so the final retry keeps crit
+	if (!entry_ptr->ext_call_behaviors[TPACIDSAFE])
+	{	/* An external routine declared TPACIDSAFE is short and does not block, so the final retry keeps crit
 		 * across the call instead of releasing crit (and later issuing TPNOTACID) as for any other external call.
 		 */
 		TPNOTACID_CHECK(EXCALLSTR);

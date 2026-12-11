@@ -103,10 +103,10 @@ enum ydb_types
 
 /* Keywords after the parameter list of an external call table entry ("conversion" table in "scan_behavioral_words()"):
  *	SIGSAFE		The external routine does not change signal handlers.
- *	TPNOTACIDSAFE	The external routine is short and does not block, so a call inside a TP transaction skips the
+ *	TPACIDSAFE	The external routine is short and does not block, so a call inside a TP transaction skips the
  *			TPNOTACID check, and in the final retry the process keeps crit across the call.
  */
-typedef enum {SIGSAFE, TPNOTACIDSAFE, XCBEHAVIORTAILENTRY} gtm_ext_call_behavior;
+typedef enum {SIGSAFE, TPACIDSAFE, XCBEHAVIORTAILENTRY} gtm_ext_call_behavior;
 
 enum callintogtm_fncs
 {

@@ -423,7 +423,7 @@ STATICFNDEF char *scan_ident(char *c)
 }
 
 /* Function for scanning through words in the call table
- * that change the way the external call behaves (eg. SIGSAFE, TPNOTACIDSAFE)
+ * that change the way the external call behaves (eg. SIGSAFE, TPACIDSAFE)
  * scans through list of key words and fills out any array of booleans
  * inside the extcall_entry_list struct. Note behavioral words must be
  * white-space separated and that bad keywords are silently ignored.
@@ -439,7 +439,7 @@ STATICFNDEF void scan_behavioral_words(char *c, struct extcall_entry_list *entry
 		const char		*str;
 	} conversion [] = {
 		{SIGSAFE, "SIGSAFE"},
-		{TPNOTACIDSAFE, "TPNOTACIDSAFE"}
+		{TPACIDSAFE, "TPACIDSAFE"}
 	};
 
 	// Initialize the memory for entry_ptr->ext_call_behaviors
