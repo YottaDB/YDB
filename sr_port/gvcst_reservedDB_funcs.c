@@ -308,6 +308,25 @@ void gvcst_init_statsDB(gd_region *baseDBreg, boolean_t do_statsdb_init)
 		 * "statsDBreg_located") is already open at this point. And we avoid doing this map modification more than once
 		 * per gld using the "ygs_map_entry_changed" flag in the gld.
 		 */
+		/* Open the statsDB region before the code below points the ^%YGS map entry and hash table entry at it.
+		 * If the statsDB cannot be opened (for example, the statsDB file cannot be created because the directory
+		 * that the statsDB file goes in does not exist), "gvcst_init" either issues an error, which unwinds to the
+		 * ESTABLISH_NORET above, or returns with the region not open. In both cases the entries must stay pointed
+		 * at the baseDB region, because a later reference to ^%YGS finds the region through those entries and
+		 * would otherwise use a statsDB region that is not open.
+		 */
+		if (!statsDBreg_located->open)
+			gvcst_init(statsDBreg_located);
+		if (!statsDBreg_located->open)
+		{	/* Same as the "statsDBreg != statsDBreg_located" case below: mark the baseDB NOSTATS, then undo
+			 * the ESTABLISH_NORET and the saved values before leaving the loop.
+			 */
+			baseDBreg->reservedDBFlags |= RDBF_NOSTATS;
+			baseDBcsa->reservedDBFlags |= RDBF_NOSTATS;
+			REVERT;
+			RESTORE_SAVED_VALUES;
+			break;
+		}
 		if (!gd_header->ygs_map_entry_changed)
 		{
 			ygs_map = gv_srch_map(gd_header, STATSDB_GBLNAME, STATSDB_GBLNAME_LEN, SKIP_BASEDB_OPEN_TRUE);
