@@ -39,8 +39,6 @@
 #include "start_fetches.h"
 #include "ydb_shebang.h"	/* for REPLACE_IF_SHEBANG_WITH_SEMICOLON */
 
-#define HOPELESS_COMPILE 128
-
 GBLREF int	source_column;
 
 GBLREF char			cg_phase;	/* code generation phase */
@@ -56,8 +54,6 @@ GBLREF unsigned char		source_file_name[];
 GBLREF unsigned short		source_name_len;
 GBLREF boolean_t		shebang_invocation;	/* TRUE if yottadb is invoked through the "ydbsh" soft link */
 GBLREF boolean_t		tref_transform;
-
-LITDEF char compile_terminated[] = "COMPILATION TERMINATED DUE TO EXCESS ERRORS";
 
 error_def(ERR_ERRORSUMMARY);
 error_def(ERR_ZLINKFILE);
@@ -141,7 +137,7 @@ boolean_t compiler_startup(void)
 	TREF(code_generated) = FALSE;
 	line_count = 1;
 	total_source_len = 0;
-	for (TREF(source_line) = 1;  errknt <= HOPELESS_COMPILE;  (TREF(source_line))++)
+	for (TREF(source_line) = 1;  ;  (TREF(source_line))++)
 	{
 		if (-1 == (n = read_source_file()))
 			break;
@@ -223,7 +219,7 @@ boolean_t compiler_startup(void)
 	 * stringpool is switched back to rts_stringpool (at the end of this function), we will keep it unusable.
 	 */
 	DBG_MARK_STRINGPOOL_UNUSABLE;
-	compile_w_err = (errknt <= HOPELESS_COMPILE && (cmd_qlf.qlf & CQ_IGNORE));
+	compile_w_err = (0 != (cmd_qlf.qlf & CQ_IGNORE));
 	if (cmd_qlf.qlf & CQ_LIST || cmd_qlf.qlf & CQ_CROSS_REFERENCE)
 	{
 		list_line("");
@@ -241,8 +237,6 @@ boolean_t compiler_startup(void)
 			*cp++ = 's';
 		*cp = 0;
 		list_line((char *)err_buf);
-		if (errknt > HOPELESS_COMPILE)
-			list_line((char *)compile_terminated);
 	}
 	if ((!errknt || compile_w_err) && ((cmd_qlf.qlf & CQ_OBJECT) || (cmd_qlf.qlf & CQ_MACHINE_CODE)))
 	{
