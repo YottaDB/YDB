@@ -143,8 +143,8 @@ void op_zydecode(void)
 				{
 					if ((json_size + value->str.len) > realloc_size)
 					{
-						/* double it to reduce the number of potential allocations */
-						realloc_size = (json_size + value->str.len) * 2;
+						/* double it to reduce allocations, except for the last chunk */
+						realloc_size = (json_size + value->str.len) * ((i < cnt) ? 2 : 1);
 						tjson = system_realloc(zydecode_json.address, realloc_size);
 						if (NULL == tjson)
 						{
@@ -276,8 +276,8 @@ void op_zydecode(void)
 				{
 					if ((json_size + value->str.len) > realloc_size)
 					{
-						/* double it to reduce the number of potential allocations */
-						realloc_size = (json_size + value->str.len) * 2;
+						/* double it to reduce allocations, except for the last chunk */
+						realloc_size = (json_size + value->str.len) * ((i < cnt) ? 2 : 1);
 						tjson = system_realloc(zydecode_json.address, realloc_size);
 						if (NULL == tjson)
 						{
@@ -411,8 +411,8 @@ void op_zydecode(void)
 				{
 					if ((json_size + dst_lv->v.str.len) > realloc_size)
 					{
-						/* double it to reduce the number of potential allocations */
-						realloc_size = (json_size + dst_lv->v.str.len) * 2;
+						/* double it to reduce allocations, except for the last chunk */
+						realloc_size = (json_size + dst_lv->v.str.len) * ((i < cnt) ? 2 : 1);
 						tjson = system_realloc(zydecode_json.address, realloc_size);
 						if (NULL == tjson)
 						{
@@ -513,8 +513,8 @@ void op_zydecode(void)
 				{
 					if ((json_size + dst_lv->v.str.len) > realloc_size)
 					{
-						/* double it to reduce the number of potential allocations */
-						realloc_size = (json_size + dst_lv->v.str.len) * 2;
+						/* double it to reduce allocations, except for the last chunk */
+						realloc_size = (json_size + dst_lv->v.str.len) * ((i < cnt) ? 2 : 1);
 						tjson = system_realloc(zydecode_json.address, realloc_size);
 						if (NULL == tjson)
 						{
