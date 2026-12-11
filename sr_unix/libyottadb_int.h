@@ -566,6 +566,42 @@ MBSTART	{													\
 	dST->len_used = sRC->str.len;										\
 } MBEND
 
+/* The same as SET_YDB_BUFF_T_FROM_MVAL, except that when the value is too long for the buffer and yed_encode_json() is
+ * running (yed_encode_running is TRUE), it sets STATUS to YDB_ERR_INVSTRLEN, and len_used to the length the buffer
+ * needs, without issuing the INVSTRLEN error, which would set $ZSTATUS, as yed_encode_json() gives the buffer more room
+ * and calls again. yed_encode_running is tested only when the value is too long, so a call whose value fits runs the
+ * same code as with SET_YDB_BUFF_T_FROM_MVAL.
+ */
+#define SET_YDB_BUFF_T_FROM_MVAL_OR_INVSTRLEN(YDBBUFF, MVALP, PARAM1, PARAM2, STATUS)				\
+MBSTART	{													\
+	GBLREF	boolean_t	yed_encode_running;								\
+	mval			*sRC;	/* named so to avoid name collision with caller */			\
+	ydb_buffer_t		*dST;	/* named so to avoid name collision with caller */			\
+														\
+	sRC = MVALP;												\
+	MV_FORCE_STR(sRC);											\
+	assert(MV_IS_STRING(sRC));										\
+	dST = YDBBUFF;												\
+	if ((unsigned)sRC->str.len > dST->len_alloc)								\
+	{													\
+		dST->len_used = sRC->str.len;	/* Set len to what it needed to be */				\
+		if (!yed_encode_running)	/* TRUE while yed_encode_json() runs */				\
+			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(4) ERR_INVSTRLEN, 2, sRC->str.len,		\
+				dST->len_alloc);								\
+		STATUS = YDB_ERR_INVSTRLEN;									\
+	} else													\
+	{													\
+		if (sRC->str.len)										\
+		{												\
+			if (NULL == dST->buf_addr)								\
+				rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6)					\
+					ERR_PARAMINVALID, 4, LEN_AND_LIT(PARAM1), LEN_AND_STR(PARAM2));		\
+			memcpy(dST->buf_addr, sRC->str.addr, sRC->str.len);					\
+		}												\
+		dST->len_used = sRC->str.len;									\
+	}													\
+} MBEND
+
 /* Debug macro to dump the PLIST structure that is being passed into a runtime opcode. To use, be sure to
  * set DEBUG_LIBYOTTADB *prior* to including libyottadb_int.h
  */

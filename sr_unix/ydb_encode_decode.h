@@ -73,7 +73,7 @@ boolean_t	yed_is_canonical(ydb_buffer_t buff);
 boolean_t	yed_is_integer(ydb_buffer_t buff, long long *value);
 
 /* Defined in gbldefs.c */
-GBLREF	boolean_t		yed_encode_running;	/* TRUE while yed_encode_json() runs (for op_gvquery() and op_fnquery()) */
+GBLREF	boolean_t		yed_encode_running;	/* TRUE while yed_encode_json() runs */
 GBLREF	boolean_t		yed_m_command;		/* TRUE while an M command runs yed_decode_json() or yed_encode_json() */
 GBLREF	libyottadb_routines	yed_save_active_rtn;	/* the routine that YED_INIT found active, for an M command */
 GBLREF	boolean_t		yed_dl_complete;

@@ -167,9 +167,9 @@ int ydb_subscript_previous_s(const ydb_buffer_t *varname, int subs_used, const y
 	assert(MVTYPE_IS_STRING(previoussub.mvtype));
 	if (previoussub.str.len)
 	{
-		SET_YDB_BUFF_T_FROM_MVAL(ret_value, &previoussub, "NULL ret_value->buf_addr",
-								LYDBRTNNAME(LYDB_RTN_SUBSCRIPT_PREVIOUS));
 		status = YDB_OK;
+		SET_YDB_BUFF_T_FROM_MVAL_OR_INVSTRLEN(ret_value, &previoussub, "NULL ret_value->buf_addr",
+			LYDBRTNNAME(LYDB_RTN_SUBSCRIPT_PREVIOUS), status);
 	} else
 		status = YDB_ERR_NODEEND; /* About to return the empty string. Signal end of list. Leave "ret_value" untouched */
 	assert(0 == TREF(sapi_mstrs_for_gc_indx));	/* the counter should have never become non-zero in this function */

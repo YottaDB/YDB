@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2017-2020 YottaDB LLC and/or its subsidiaries. *
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries. *
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -15,6 +15,8 @@
 #include "gtm_string.h"
 
 #include "libyottadb_int.h"
+
+GBLREF	boolean_t	yed_encode_running;
 
 /* Routine to take the results from the lower level routine doing the work for our simpleAPI call that are in the
  * global output array TREF(sapi_query_node_subs). The mstrs in this array are known to G/C. Copy the mstr data to
@@ -70,8 +72,14 @@ int	sapi_return_subscr_nodes(int *ret_subs_used, ydb_buffer_t *ret_subsarray, ch
 		/* We have an output subscript, now see if its buffer is big enough */
 		outsubp->len_used = mstrp->len;	/* How big it needs to be (set no matter what) */
 		if (mstrp->len > outsubp->len_alloc)
-			/* Buffer is too small - report an error */
+		{	/* Buffer is too small - report an error, unless yed_encode_json() is running
+			 * (yed_encode_running is TRUE), as it gives the buffer more room and calls again, so return the
+			 * status to it without the error, which would set $ZSTATUS.
+			 */
+			if (yed_encode_running)
+				return YDB_ERR_INVSTRLEN;
 			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(4) ERR_INVSTRLEN, 2, mstrp->len, outsubp->len_alloc);
+		}
 		if (mstrp->len)
 		{
 			if (NULL == outsubp->buf_addr)

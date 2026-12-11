@@ -17,17 +17,53 @@
 #include "gtm_ctype.h"
 #include "libyottadb_int.h"
 #include "ydb_encode_decode.h"
-#include "op_zyencode_zydecode.h"		/* for zyencode_glvn_ptr */
+#include "op_zyencode_zydecode.h"		/* for yed_encode_json() */
 #include "namelook.h"
 #include "deferred_events_queue.h"
 #include "zshow.h"				/* for format2zwr() */
 
 GBLREF	volatile int4		outofband;
-GBLREF	zyencode_glvn_ptr	eglvnp;
 
 STATICDEF	ydb_var_types	encode_type;
 STATICDEF	char		*errmsg = NULL;
-STATICDEF	int		key_size;
+STATICDEF	unsigned int	value_size = 0;	/* Size of yed_value_pool */
+
+#define	YED_SUBS_SIZE	64	/* Size of the buffer that each subscript has until it needs a longer one */
+#define	YED_SUBS_KEEP	(2 * MAX_KEY_SZ)	/* Most room in a subscript's own buffer that an encode keeps for the next */
+#define	YED_VALUE_SIZE	1024	/* Size of the buffer that values are read in to until one needs a longer one */
+
+/* The subscripts of one yed_encode_object() or yed_encode_array() call, YDB_MAX_SUBS for its current node followed by
+ * YDB_MAX_SUBS for its next node, and the YED_SUBS_SIZE-byte buffer that each of them starts with
+ */
+typedef struct
+{
+	ydb_buffer_t	subs[2 * YDB_MAX_SUBS];
+	char		buffs[2 * YDB_MAX_SUBS][YED_SUBS_SIZE];
+} yed_subs_t;
+
+/* yed_encode_object() and yed_encode_array() each run once for every JSON object or array, so they allocate neither
+ * their subscripts nor the buffer they read values in to. Both stay from one encode to the next, so that a later encode
+ * allocates nothing for them, and reads each subscript and value once, unless it needs more room than any read before
+ * it, or is a local variable's subscript longer than YED_SUBS_KEEP bytes.
+ *
+ * yed_subs_levels[n] holds the subscripts of the call whose subs_used is n. A call still uses its subscripts while the
+ * calls it makes run, and each of those has one more subscript, so no two calls in progress use the same entry. A
+ * subscript's buffer has room for YED_SUBS_SIZE - 1 bytes and a NUL, and yed_subs_room() gives a longer subscript a
+ * buffer of its own. yed_subs_room() gives a subscript of at most YED_SUBS_KEEP bytes, as any subscript of a global
+ * variable is, room for at most YED_SUBS_KEEP bytes. yed_trim_subs() frees any buffer with more room when an encode is
+ * done, so the memory kept for subscripts depends on the subscripts that the encodes read, and not on how long a
+ * subscript of a local variable can be.
+ *
+ * yed_value_pool is the buffer that every call reads values in to, as each value is copied in to a Jansson value before
+ * another one is read. It starts with YED_VALUE_SIZE bytes, and yed_get() replaces it with a longer one when a value
+ * needs more room, so it is at most as long as the longest string and a NUL. Unlike the subscript buffers, it is not
+ * cut back when an encode is done, so that later encodes of long values read them without growing it again. The memory
+ * that it keeps is at most that of one string, while without yed_trim_subs(), the subscript buffers of all the levels
+ * could keep many times that.
+ */
+STATICDEF	yed_subs_t	*yed_subs_levels[YDB_MAX_SUBS + 1];
+STATICDEF	int		yed_subs_over;	/* Subscript buffers with room for more than YED_SUBS_KEEP bytes */
+STATICDEF	char		*yed_value_pool = NULL;
 
 STATICDEF	boolean_t	yed_full_precision;	/* Write reals with YED_MAX_PRECISION; see yed_encode_json() */
 
@@ -42,18 +78,21 @@ typedef struct
 	int	failed_errno;	/* errno from that realloc() */
 } yed_dump_t;
 
+STATICFNDCL	ydb_buffer_t		*yed_subs(int subs_used);
+STATICFNDCL	void			yed_subs_room(ydb_buffer_t *sub, unsigned int len);
+STATICFNDCL	void			yed_trim_subs(void);
+STATICFNDCL	inline void		yed_copy_subs(ydb_buffer_t *dst, const ydb_buffer_t *src, int count);
 STATICFNDCL	inline int		yed_data(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
 						unsigned int *ret_value);
 STATICFNDCL	inline int		yed_get(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
-						ydb_buffer_t *ret_value);
+						ydb_buffer_t *value);
+STATICFNDCL	void			yed_value_room(unsigned int len) __attribute__ ((noinline));
 STATICFNDCL	void			yed_gvundef(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray)
 						__attribute__ ((noinline));
 STATICFNDCL	inline int		yed_node_next(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
 						int *ret_subs_used, ydb_buffer_t *ret_subsarray);
-STATICFNDCL	inline int		yed_subscript_next(const ydb_buffer_t *varname, int subs_used,
-						const ydb_buffer_t *subsarray, ydb_buffer_t *ret_value);
-STATICFNDCL	inline int		yed_subscript_previous(const ydb_buffer_t *varname, int subs_used,
-						const ydb_buffer_t *subsarray, ydb_buffer_t *ret_value);
+STATICFNDCL	inline int		yed_subscript_next(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray);
+STATICFNDCL	inline int		yed_subscript_previous(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray);
 STATICFNDCL	int			yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
 						unsigned int data_value, json_t *obj, int *ret_subs_used,
 						ydb_buffer_t *ret_subsarray);
@@ -118,12 +157,11 @@ int	ydb_encode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray, const char *format,
 			ydb_string_t *ret_value, boolean_t m_command)
 {
-	ydb_buffer_t	next_subsarray[YDB_MAX_SUBS] = {0};
+	ydb_buffer_t	*next_subsarray;
 	boolean_t	error_encountered;
 	unsigned int	data_value;
 	int		encode_svn_index, status = YDB_OK, next_subs_used, i;
 	json_t		*jansson_object = NULL;
-	char		*nextpool = NULL;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
@@ -134,7 +172,7 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 	{
 		system_free(errmsg);
 		errmsg = NULL;
-		system_free(nextpool);
+		yed_trim_subs();
 		yed_object_decref(jansson_object);
 		yed_encode_running = FALSE;
 		REVERT;
@@ -186,34 +224,24 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 	}
 	if (!yed_dl_complete)
 		yed_dl_load((char *)LYDBRTNNAME(LYDB_RTN_ENCODE));
-	if (LYDB_VARREF_GLOBAL == encode_type)
-		if (m_command)	/* ZYENCODE: the command's global gives the key size */
-			key_size = eglvnp->gblp[1]->s_gv_cur_region->max_key_size;
-		else
-			key_size = MAX_KEY_SZ;
-	else
-		key_size = YDB_MAX_STR;
-	key_size++;	/* Add 1 for the NUL needed later when passed to the Jansson library */
-	nextpool = system_malloc(YDB_MAX_SUBS * key_size);
-	for (i = 0; YDB_MAX_SUBS > i; i++)
+	if (NULL == yed_value_pool)	/* The first encode of the process */
 	{
-		next_subsarray[i].len_alloc = key_size;
-		next_subsarray[i].buf_addr = &nextpool[key_size * i];
+		yed_value_pool = system_malloc(YED_VALUE_SIZE);
+		value_size = YED_VALUE_SIZE;
 	}
-	next_subs_used = YDB_MAX_SUBS;
+	/* Read the next node in to the next node's subscripts of the yed_encode_array() or yed_encode_object() call
+	 * below, as that call reads it in to them again before it uses them
+	 */
+	next_subsarray = yed_subs(subs_used) + YDB_MAX_SUBS;
 	if ((YDB_DATA_NOVALUE_DESC == data_value) &&	/* Note assignment */
 		(YDB_OK == (status = yed_node_next(varname, subs_used, subsarray, &next_subs_used, next_subsarray))) &&
 		yed_array_test(varname, subs_used + 1, next_subsarray, &status))
 	{
-		system_free(nextpool);
-		nextpool = NULL;
 		jansson_object = yed_new_array();
 		status = yed_encode_array(varname, subs_used, subsarray, jansson_object, NULL, NULL);
 	}
 	else if (YDB_OK == status)
 	{
-		system_free(nextpool);
-		nextpool = NULL;
 		jansson_object = yed_new_object();
 		status = yed_encode_object(varname, subs_used, subsarray, data_value, jansson_object, NULL, NULL);
 		if (JSON_ARRAY == status)
@@ -228,6 +256,7 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 				status = yed_encode_array(varname, subs_used, subsarray, jansson_object, NULL, NULL);
 		}
 	}
+	yed_trim_subs();
 	if (YDB_ERR_NODEEND == status)	/* YDB_ERR_NODEEND is not a real error */
 		status = YDB_OK;
 	if (YDB_OK != status)
@@ -326,24 +355,60 @@ STATICFNDEF inline int yed_data(const ydb_buffer_t *varname, int subs_used, cons
 	return status;
 }
 
-STATICFNDEF inline int yed_get(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray, ydb_buffer_t *ret_value)
+/*
+ * Reads the value of a node in to yed_value_pool with ydb_get_s(), and sets value to it. If the value is longer than
+ * the buffer has room for, ydb_get_s() returns YDB_ERR_INVSTRLEN with the length it needs in value->len_used, so
+ * yed_value_room() gives the buffer room for it, and this calls again. So a value takes at most two calls, unless
+ * another process makes it longer between them. yed_gvundef() handles a GVUNDEF.
+ */
+STATICFNDEF inline int yed_get(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
+			ydb_buffer_t *value)
 {
 	int	status;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
 	assert(LYDB_RTN_ENCODE == TREF(libyottadb_active_rtn));
-	status = ydb_get_s(varname, subs_used, subsarray, ret_value);
-	YED_ACTIVE_AGAIN(LYDB_RTN_ENCODE);
+	for ( ; ; )
+	{
+		value->buf_addr = yed_value_pool;
+		value->len_alloc = value_size - 1;	/* Less 1 for the NUL that yed_value_type() writes after a number */
+		status = ydb_get_s(varname, subs_used, subsarray, value);
+		YED_ACTIVE_AGAIN(LYDB_RTN_ENCODE);
+		/* An INVSTRLEN issued as an error, for another reason, leaves len_used no longer than len_alloc */
+		if ((YDB_ERR_INVSTRLEN != status) || (value->len_used <= value->len_alloc))
+			break;
+		yed_value_room(value->len_used);
+	}
 	if (YDB_ERR_GVUNDEF == status)
 		yed_gvundef(varname, subs_used, subsarray);
 	return status;
 }
 
-/* Another process killed the node after yed_encode_json() found it. ydb_get_s() returns GVUNDEF without setting $ZSTATUS (see
- * op_gvget()), so set it, with the node's name, for the caller of ydb_encode_s() and for ENCODE_DECODE_NESTED_RTS_ERROR in
- * op_zyencode(), and copy it to the error string of ydb_encode_st(). This is a function of its own, which is never inlined, so that
- * yed_get(), which runs for every node with a value, stays small enough to inline.
+/*
+ * Replaces yed_value_pool with a buffer that has room for len bytes and a NUL, at least twice as long as the one it
+ * replaces, or as long as the longest string and a NUL, so that later values that are a little longer seldom need
+ * another. This is a function of its own, which is never inlined, so that yed_get(), which runs for every node with a
+ * value, stays small enough to inline.
+ */
+STATICFNDEF void yed_value_room(unsigned int len)
+{
+	char		*buf_addr;
+	unsigned int	size;
+
+	size = MAX(len + 1, MIN(2 * value_size, (unsigned int)YDB_MAX_STR + 1));
+	assert(YED_VALUE_SIZE < size);
+	buf_addr = system_malloc(size);
+	system_free(yed_value_pool);
+	yed_value_pool = buf_addr;
+	value_size = size;
+}
+
+/* Another process killed the node after yed_encode_json() found it. ydb_get_s() returns GVUNDEF without setting
+ * $ZSTATUS (see op_gvget()), so set it, with the node's name, for the caller of ydb_encode_s() and for
+ * ENCODE_DECODE_NESTED_RTS_ERROR in op_zyencode(), and copy it to the error string of ydb_encode_st(). This is a
+ * function of its own, which is never inlined, so that yed_get(), which runs for every node with a value, stays small
+ * enough to inline.
  */
 STATICFNDEF __attribute__ ((noinline)) void yed_gvundef(const ydb_buffer_t *varname, int subs_used,
 			const ydb_buffer_t *subsarray)
@@ -358,95 +423,221 @@ STATICFNDEF __attribute__ ((noinline)) void yed_gvundef(const ydb_buffer_t *varn
 	SET_ERRSTR_FROM_ZSTATUS_IF_NOT_NULL(TREF(stapi_errstr));
 }
 
-STATICFNDEF inline int yed_node_next(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
-			int *ret_subs_used, ydb_buffer_t *ret_subsarray)
+/*
+ * Returns the subscripts of the yed_encode_object() or yed_encode_array() call whose subs_used is the same as the
+ * argument: YDB_MAX_SUBS for its current node, followed by YDB_MAX_SUBS for its next node. Allocates them, each with a
+ * buffer of YED_SUBS_SIZE bytes, the first time a call with that many subscripts needs them, and keeps them.
+ */
+STATICFNDEF ydb_buffer_t *yed_subs(int subs_used)
 {
-	int	status;
-	DCL_THREADGBL_ACCESS;
+	yed_subs_t	*level;
+	int		i;
 
-	SETUP_THREADGBL_ACCESS;
-	assert(LYDB_RTN_ENCODE == TREF(libyottadb_active_rtn));
-	status = ydb_node_next_s(varname, subs_used, subsarray, ret_subs_used, ret_subsarray);
-	YED_ACTIVE_AGAIN(LYDB_RTN_ENCODE);
-	return status;
+	assert((0 <= subs_used) && (YDB_MAX_SUBS >= subs_used));
+	level = yed_subs_levels[subs_used];
+	if (NULL == level)
+	{
+		level = system_malloc(SIZEOF(yed_subs_t));
+		for (i = 0; (2 * YDB_MAX_SUBS) > i; i++)
+		{
+			level->subs[i].len_alloc = YED_SUBS_SIZE - 1;	/* Less 1 for the NUL written after a subscript */
+			level->subs[i].len_used = 0;
+			level->subs[i].buf_addr = level->buffs[i];
+		}
+		yed_subs_levels[subs_used] = level;
+	}
+	return level->subs;
 }
 
-STATICFNDEF inline int yed_subscript_next(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
-			ydb_buffer_t *ret_value)
+/*
+ * Gives a subscript a buffer of its own with room for len bytes and a NUL, or more, and keeps what the subscript holds.
+ * The room is at least doubled, so that subscripts that get longer from node to node seldom need more, but is only
+ * YED_SUBS_KEEP bytes when doubling would pass that and len does not, so that the buffer stays for the next encode. So
+ * the room is always at least YED_SUBS_SIZE bytes, which shows that a subscript has a buffer of its own.
+ */
+STATICFNDEF void yed_subs_room(ydb_buffer_t *sub, unsigned int len)
 {
-	int	status;
-	DCL_THREADGBL_ACCESS;
+	char		*buf_addr;
+	unsigned int	len_alloc;
 
-	SETUP_THREADGBL_ACCESS;
-	assert(LYDB_RTN_ENCODE == TREF(libyottadb_active_rtn));
-	status = ydb_subscript_next_s(varname, subs_used, subsarray, ret_value);
-	YED_ACTIVE_AGAIN(LYDB_RTN_ENCODE);
-	return status;
+	assert((len > sub->len_alloc) && (sub->len_used <= sub->len_alloc));
+	len_alloc = MAX(len, 2 * sub->len_alloc);
+	if ((YED_SUBS_KEEP < len_alloc) && (YED_SUBS_KEEP >= len))
+		len_alloc = YED_SUBS_KEEP;
+	assert(YED_SUBS_SIZE <= len_alloc);
+	buf_addr = system_malloc((size_t)len_alloc + 1);	/* Add 1 for the NUL written after a subscript */
+	memcpy(buf_addr, sub->buf_addr, sub->len_used);
+	if (YED_SUBS_SIZE <= sub->len_alloc)	/* The buffer it had was its own too */
+	{
+		system_free(sub->buf_addr);
+		if (YED_SUBS_KEEP < sub->len_alloc)
+			yed_subs_over--;
+	}
+	sub->buf_addr = buf_addr;
+	sub->len_alloc = len_alloc;
+	if (YED_SUBS_KEEP < len_alloc)
+		yed_subs_over++;
 }
 
-STATICFNDEF inline int yed_subscript_previous(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
-			ydb_buffer_t *ret_value)
+/* Frees each subscript buffer with room for more than YED_SUBS_KEEP bytes, and gives its subscript back the buffer it
+ * starts with, so that an encode keeps no more memory for the subscripts of a local variable than a global one can need
+ */
+STATICFNDEF void yed_trim_subs(void)
 {
-	int	status;
+	yed_subs_t	*level;
+	ydb_buffer_t	*sub;
+	int		i, j;
+
+	for (i = 0; (0 < yed_subs_over) && (YDB_MAX_SUBS >= i); i++)
+	{
+		level = yed_subs_levels[i];
+		if (NULL == level)
+			continue;
+		for (j = 0; (2 * YDB_MAX_SUBS) > j; j++)
+		{
+			sub = &level->subs[j];
+			if (YED_SUBS_KEEP < sub->len_alloc)
+			{
+				system_free(sub->buf_addr);
+				sub->buf_addr = level->buffs[j];
+				sub->len_alloc = YED_SUBS_SIZE - 1;	/* Less 1 for the NUL written after a subscript */
+				sub->len_used = 0;
+				yed_subs_over--;
+			}
+		}
+	}
+	assert(0 == yed_subs_over);
+}
+
+/* Copies the first count subscripts of src to dst */
+STATICFNDEF inline void yed_copy_subs(ydb_buffer_t *dst, const ydb_buffer_t *src, int count)
+{
+	for (int i = 0; i < count; i++)
+	{
+		if (dst[i].len_alloc < src[i].len_used)
+		{
+			dst[i].len_used = 0;	/* What it holds is replaced below, so yed_subs_room() need not keep it */
+			yed_subs_room(&dst[i], src[i].len_used);
+		}
+		dst[i].len_used = src[i].len_used;
+		memcpy(dst[i].buf_addr, src[i].buf_addr, src[i].len_used);
+	}
+}
+
+/*
+ * Calls ydb_node_next_s(), which sets ret_subsarray to the subscripts of the node after the one at subsarray and
+ * *ret_subs_used to their count. If one of them doesn't fit in its buffer, ydb_node_next_s() returns YDB_ERR_INVSTRLEN
+ * without issuing the error, as yed_encode_json() is running, with *ret_subs_used as the index of that subscript and
+ * its len_used as the room it needs, so this gives it that room and calls again.
+ */
+STATICFNDEF inline int yed_node_next(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray, int *ret_subs_used,
+			ydb_buffer_t *ret_subsarray)
+{
+	ydb_buffer_t	*sub;
+	unsigned int	len;
+	int		status;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
 	assert(LYDB_RTN_ENCODE == TREF(libyottadb_active_rtn));
-	status = ydb_subscript_previous_s(varname, subs_used, subsarray, ret_value);
-	YED_ACTIVE_AGAIN(LYDB_RTN_ENCODE);
-	return status;
+	for ( ; ; )
+	{
+		*ret_subs_used = YDB_MAX_SUBS;
+		status = ydb_node_next_s(varname, subs_used, subsarray, ret_subs_used, ret_subsarray);
+		YED_ACTIVE_AGAIN(LYDB_RTN_ENCODE);
+		/* An INVSTRLEN that was issued as an error, for another reason, leaves *ret_subs_used as it was */
+		if ((YDB_ERR_INVSTRLEN != status) || (YDB_MAX_SUBS == *ret_subs_used))
+			return status;
+		sub = &ret_subsarray[*ret_subs_used];
+		len = sub->len_used;
+		sub->len_used = 0;	/* The next call replaces what it holds, so yed_subs_room() need not keep it */
+		yed_subs_room(sub, len);
+	}
+}
+
+/*
+ * Calls ydb_subscript_next_s() to replace the last of the subs_used subscripts in subsarray with the one after it at
+ * its level. If that one doesn't fit in the buffer, ydb_subscript_next_s() returns YDB_ERR_INVSTRLEN without issuing
+ * the error, as yed_encode_json() is running, with len_used as the room it needs, so this sets len_used back to the
+ * length of the subscript that the buffer still holds, gives it that room, and calls again.
+ */
+STATICFNDEF inline int yed_subscript_next(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray)
+{
+	ydb_buffer_t	*sub;
+	unsigned int	len_used, len;
+	int		status;
+	DCL_THREADGBL_ACCESS;
+
+	SETUP_THREADGBL_ACCESS;
+	assert(LYDB_RTN_ENCODE == TREF(libyottadb_active_rtn));
+	sub = &subsarray[subs_used - 1];
+	for ( ; ; )
+	{
+		len_used = sub->len_used;
+		status = ydb_subscript_next_s(varname, subs_used, subsarray, sub);
+		YED_ACTIVE_AGAIN(LYDB_RTN_ENCODE);
+		/* An INVSTRLEN that was issued as an error, for another reason, leaves len_used as it was */
+		if ((YDB_ERR_INVSTRLEN != status) || (sub->len_used <= sub->len_alloc))
+			return status;
+		len = sub->len_used;
+		sub->len_used = len_used;
+		yed_subs_room(sub, len);
+	}
+}
+
+/*
+ * Calls ydb_subscript_previous_s() to replace the last of the subs_used subscripts in subsarray with the one before it
+ * at its level, and gives that one more room when it needs it, as yed_subscript_next() does.
+ */
+STATICFNDEF inline int yed_subscript_previous(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray)
+{
+	ydb_buffer_t	*sub;
+	unsigned int	len_used, len;
+	int		status;
+	DCL_THREADGBL_ACCESS;
+
+	SETUP_THREADGBL_ACCESS;
+	assert(LYDB_RTN_ENCODE == TREF(libyottadb_active_rtn));
+	sub = &subsarray[subs_used - 1];
+	for ( ; ; )
+	{
+		len_used = sub->len_used;
+		status = ydb_subscript_previous_s(varname, subs_used, subsarray, sub);
+		YED_ACTIVE_AGAIN(LYDB_RTN_ENCODE);
+		/* An INVSTRLEN that was issued as an error, for another reason, leaves len_used as it was */
+		if ((YDB_ERR_INVSTRLEN != status) || (sub->len_used <= sub->len_alloc))
+			return status;
+		len = sub->len_used;
+		sub->len_used = len_used;
+		yed_subs_room(sub, len);
+	}
 }
 
 STATICFNDEF int yed_encode_object(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
 			unsigned int data_value, json_t *obj, int *ret_subs_used, ydb_buffer_t *ret_subsarray)
 {
-	ydb_buffer_t	cur_subsarray[YDB_MAX_SUBS] = {0}, next_subsarray[YDB_MAX_SUBS] = {0}, cur_value = {0};
+	ydb_buffer_t	*cur_subsarray, *next_subsarray, cur_value = {0};
 	const char	*root;
 	long long	value_ll;
 	double		value_d;
-	int		return_code, cur_subs_used, next_subs_used, i, status = YDB_OK;
+	int		return_code, cur_subs_used, next_subs_used, status = YDB_OK;
 	json_type	type;
 	json_t		*cur, *val;
-	char		*curpool = NULL, *nextpool = NULL, *valuepool = NULL;
 	boolean_t	has_value;
 
 	cur = obj;
 	root = "";	/* Used as a special JSON key to hold values at M array nodes that also have children at higher levels.
 			 * An empty string is allowed as a key in JSON, but not as a subscript in M (by default).
 			 */
-	curpool = system_malloc(YDB_MAX_SUBS * key_size);
-	nextpool = system_malloc(YDB_MAX_SUBS * key_size);
-	for (i = 0; YDB_MAX_SUBS > i; i++)
-	{
-		cur_subsarray[i].len_alloc = key_size;
-		cur_subsarray[i].buf_addr = &curpool[key_size * i];
-		if (i < subs_used)
-		{
-			cur_subsarray[i].len_used = subsarray[i].len_used;
-			memcpy(cur_subsarray[i].buf_addr, subsarray[i].buf_addr, cur_subsarray[i].len_used);
-		}
-		next_subsarray[i].len_alloc = key_size;
-		next_subsarray[i].buf_addr = &nextpool[key_size * i];
-	}
+	cur_subsarray = yed_subs(subs_used);
+	next_subsarray = &cur_subsarray[YDB_MAX_SUBS];
+	yed_copy_subs(cur_subsarray, subsarray, subs_used);
 	cur_subs_used = subs_used;
-	next_subs_used = YDB_MAX_SUBS;
-	if ((LYDB_VARREF_GLOBAL == encode_type) && yed_m_command)	/* yed_m_command is TRUE if called by op_zyencode() */
-		cur_value.len_alloc = eglvnp->gblp[1]->s_gv_cur_region->max_rec_size;
-	else
-		cur_value.len_alloc = YDB_MAX_STR;
-	cur_value.len_alloc++;	/* Add 1 for the NUL that yed_value_type() writes after a number to convert it */
-	valuepool = system_malloc(cur_value.len_alloc);
-	cur_value.buf_addr = valuepool;
 	has_value = (0 != (data_value % 2));
 	if (has_value)	/* Handle root of tree's value if it has one */
 	{
 		if (YDB_OK != (status = yed_get(varname, subs_used, subsarray, &cur_value)))	/* Note assignment */
-		{
-			system_free(curpool);
-			system_free(nextpool);
-			system_free(valuepool);
 			return status;
-		}
 		/* $char(0)_"{}" and $char(0)_"[]" aren't values of the node, so neither is written as its "" key; see
 		 * yed_decode_constant(). $char(0)_"{}" says the node is an object, which obj is.
 		 */
@@ -468,7 +659,6 @@ STATICFNDEF int yed_encode_object(const ydb_buffer_t *varname, int subs_used, co
 				status = yed_node_next(varname, subs_used, subsarray, &next_subs_used, next_subsarray);
 				if ((YDB_OK == status) && yed_array_test(varname, subs_used + 1, next_subsarray, &status))
 					status = JSON_ARRAY;
-				next_subs_used = YDB_MAX_SUBS;
 			}
 		}
 		else if (0 == cur_value.len_used)
@@ -504,9 +694,6 @@ STATICFNDEF int yed_encode_object(const ydb_buffer_t *varname, int subs_used, co
 			SNPRINTF(errmsg, errmsg_len, "variable = %.*s : data = %.*s",
 				varname->len_used, varname->buf_addr, dst.str.len, dst.str.addr);
 			system_free(errsrc);
-			system_free(curpool);
-			system_free(nextpool);
-			system_free(valuepool);
 			return ERR_JANSSONENCODEERROR;
 		}
 	}
@@ -525,11 +712,7 @@ STATICFNDEF int yed_encode_object(const ydb_buffer_t *varname, int subs_used, co
 				 * update the return subsarray for the calling function
 				 */
 				*ret_subs_used = cur_subs_used;
-				for (i = 0; i < cur_subs_used; i++)
-				{
-					ret_subsarray[i].len_used = cur_subsarray[i].len_used;
-					memcpy(ret_subsarray[i].buf_addr, cur_subsarray[i].buf_addr, ret_subsarray[i].len_used);
-				}
+				yed_copy_subs(ret_subsarray, cur_subsarray, cur_subs_used);
 			}
 			break;
 		}
@@ -643,7 +826,6 @@ STATICFNDEF int yed_encode_object(const ydb_buffer_t *varname, int subs_used, co
 		}
 		else
 		{	/* No subtree. Represent as an int, real, string or boolean value. */
-			cur_value.buf_addr = valuepool;	/* A value read earlier may have moved buf_addr past its NUL prefix */
 			/* Note assignment */
 			if (YDB_OK != (status = yed_get(varname, next_subs_used, next_subsarray, &cur_value)))
 				break;
@@ -701,14 +883,9 @@ STATICFNDEF int yed_encode_object(const ydb_buffer_t *varname, int subs_used, co
 				break;
 			}
 			cur_subs_used = next_subs_used;
-			for (i = 0; i < cur_subs_used; i++)
-			{
-				cur_subsarray[i].len_used = next_subsarray[i].len_used;
-				memcpy(cur_subsarray[i].buf_addr, next_subsarray[i].buf_addr, cur_subsarray[i].len_used);
-			}
+			yed_copy_subs(cur_subsarray, next_subsarray, cur_subs_used);
 		}
 		assert((0 <= cur_subs_used) && (YDB_MAX_SUBS >= cur_subs_used));
-		next_subs_used = YDB_MAX_SUBS;
 		/* Note assignment */
 		if (YDB_OK != (status = yed_node_next(varname, cur_subs_used, cur_subsarray, &next_subs_used, next_subsarray)))
 			break;
@@ -716,55 +893,28 @@ STATICFNDEF int yed_encode_object(const ydb_buffer_t *varname, int subs_used, co
 	if ((YDB_OK == status) && (NULL != ret_subs_used))
 	{	/* If this isn't the top level call to this function, update the return subsarray for the calling function */
 		*ret_subs_used = cur_subs_used;
-		for (i = 0; i < cur_subs_used; i++)
-		{
-			ret_subsarray[i].len_used = cur_subsarray[i].len_used;
-			memcpy(ret_subsarray[i].buf_addr, cur_subsarray[i].buf_addr, ret_subsarray[i].len_used);
-		}
+		yed_copy_subs(ret_subsarray, cur_subsarray, cur_subs_used);
 	}
-	system_free(curpool);
-	system_free(nextpool);
-	system_free(valuepool);
 	return status;
 }
 
 STATICFNDEF int yed_encode_array(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
 			json_t *obj, int *ret_subs_used, ydb_buffer_t *ret_subsarray)
 {
-	ydb_buffer_t	cur_subsarray[YDB_MAX_SUBS] = {0}, next_subsarray[YDB_MAX_SUBS] = {0}, cur_value = {0};
+	ydb_buffer_t	*cur_subsarray, *next_subsarray, cur_value = {0};
 	long long	value_ll;
 	double		value_d;
 	unsigned int	data_value;
-	int		return_code, cur_subs_used, next_subs_used, i, status = YDB_OK;
+	int		return_code, cur_subs_used, next_subs_used, status = YDB_OK;
 	json_type	type;
 	json_t		*cur, *val;
-	char		*curpool = NULL, *nextpool = NULL, *valuepool = NULL;
 
 	cur = obj;
 	assert((0 <= subs_used) && (YDB_MAX_SUBS >= subs_used));
-	curpool = system_malloc(YDB_MAX_SUBS * key_size);
-	nextpool = system_malloc(YDB_MAX_SUBS * key_size);
-	for (i = 0; YDB_MAX_SUBS > i; i++)
-	{
-		cur_subsarray[i].len_alloc = key_size;
-		cur_subsarray[i].buf_addr = &curpool[key_size * i];
-		if (i < subs_used)
-		{
-			cur_subsarray[i].len_used = subsarray[i].len_used;
-			memcpy(cur_subsarray[i].buf_addr, subsarray[i].buf_addr, cur_subsarray[i].len_used);
-		}
-		next_subsarray[i].len_alloc = key_size;
-		next_subsarray[i].buf_addr = &nextpool[key_size * i];
-	}
+	cur_subsarray = yed_subs(subs_used);
+	next_subsarray = &cur_subsarray[YDB_MAX_SUBS];
+	yed_copy_subs(cur_subsarray, subsarray, subs_used);
 	cur_subs_used = subs_used;
-	next_subs_used = YDB_MAX_SUBS;
-	if ((LYDB_VARREF_GLOBAL == encode_type) && yed_m_command)	/* yed_m_command is TRUE if called by op_zyencode() */
-		cur_value.len_alloc = eglvnp->gblp[1]->s_gv_cur_region->max_rec_size;
-	else
-		cur_value.len_alloc = YDB_MAX_STR;
-	cur_value.len_alloc++;	/* Add 1 for the NUL that yed_value_type() writes after a number to convert it */
-	valuepool = system_malloc(cur_value.len_alloc);
-	cur_value.buf_addr = valuepool;
 	assert((0 <= cur_subs_used) && (YDB_MAX_SUBS >= cur_subs_used));
 	if (YDB_OK == status)
 		status = yed_node_next(varname, cur_subs_used, cur_subsarray, &next_subs_used, next_subsarray);
@@ -780,11 +930,7 @@ STATICFNDEF int yed_encode_array(const ydb_buffer_t *varname, int subs_used, con
 				 * update the return subsarray for the calling function
 				 */
 				*ret_subs_used = cur_subs_used;
-				for (i = 0; i < cur_subs_used; i++)
-				{
-					ret_subsarray[i].len_used = cur_subsarray[i].len_used;
-					memcpy(ret_subsarray[i].buf_addr, cur_subsarray[i].buf_addr, ret_subsarray[i].len_used);
-				}
+				yed_copy_subs(ret_subsarray, cur_subsarray, cur_subs_used);
 			}
 			break;
 		}
@@ -841,7 +987,6 @@ STATICFNDEF int yed_encode_array(const ydb_buffer_t *varname, int subs_used, con
 		}
 		else
 		{	/* No subtree. Represent as an int, real, string or boolean value. */
-			cur_value.buf_addr = valuepool;	/* A value read earlier may have moved buf_addr past its NUL prefix */
 			/* Note assignment */
 			if (YDB_OK != (status = yed_get(varname, next_subs_used, next_subsarray, &cur_value)))
 				break;
@@ -899,14 +1044,9 @@ STATICFNDEF int yed_encode_array(const ydb_buffer_t *varname, int subs_used, con
 				break;
 			}
 			cur_subs_used = next_subs_used;
-			for (i = 0; i < cur_subs_used; i++)
-			{
-				cur_subsarray[i].len_used = next_subsarray[i].len_used;
-				memcpy(cur_subsarray[i].buf_addr, next_subsarray[i].buf_addr, cur_subsarray[i].len_used);
-			}
+			yed_copy_subs(cur_subsarray, next_subsarray, cur_subs_used);
 		}
 		assert((0 <= cur_subs_used) && (YDB_MAX_SUBS >= cur_subs_used));
-		next_subs_used = YDB_MAX_SUBS;
 		/* Note assignment */
 		if (YDB_OK != (status = yed_node_next(varname, cur_subs_used, cur_subsarray, &next_subs_used, next_subsarray)))
 			break;
@@ -914,15 +1054,8 @@ STATICFNDEF int yed_encode_array(const ydb_buffer_t *varname, int subs_used, con
 	if ((YDB_OK == status) && (NULL != ret_subs_used))
 	{	/* If this isn't the top level call to this function, update the return subsarray for the calling function */
 		*ret_subs_used = cur_subs_used;
-		for (i = 0; i < cur_subs_used; i++)
-		{
-			ret_subsarray[i].len_used = cur_subsarray[i].len_used;
-			memcpy(ret_subsarray[i].buf_addr, cur_subsarray[i].buf_addr, ret_subsarray[i].len_used);
-		}
+		yed_copy_subs(ret_subsarray, cur_subsarray, cur_subs_used);
 	}
-	system_free(curpool);
-	system_free(nextpool);
-	system_free(valuepool);
 	return status;
 }
 
@@ -944,7 +1077,7 @@ STATICFNDEF boolean_t yed_array_test(const ydb_buffer_t *varname, int order_subs
 		return FALSE;
 	prev_value_ll = value_ll;
 	while (YDB_OK ==	/* Note assignment */
-		(*status = yed_subscript_next(varname, order_subs_used, order_subsarray, &order_subsarray[order_subs_used - 1])))
+		(*status = yed_subscript_next(varname, order_subs_used, order_subsarray)))
 	{
 		if (!yed_is_integer(order_subsarray[order_subs_used - 1], &value_ll) || ((prev_value_ll + 1) != value_ll))
 			break;
@@ -963,8 +1096,7 @@ STATICFNDEF boolean_t yed_array_test(const ydb_buffer_t *varname, int order_subs
 		 * subscript is the last integer found above. ydb_subscript_previous_s() of "" returns the last subscript of
 		 * the level, and YDB_ERR_NODEEND if that is "", as the level has at least the subscript 0.
 		 */
-		*status = yed_subscript_previous(varname, order_subs_used, order_subsarray,
-				&order_subsarray[order_subs_used - 1]);
+		*status = yed_subscript_previous(varname, order_subs_used, order_subsarray);
 		if (YDB_ERR_NODEEND == *status)
 		{
 			is_array = FALSE;
@@ -976,7 +1108,7 @@ STATICFNDEF boolean_t yed_array_test(const ydb_buffer_t *varname, int order_subs
 		order_subsarray[order_subs_used - 1].len_used = 0;
 	}
 	/* Reset the last subscript to the first node at this level */
-	*status = yed_subscript_next(varname, order_subs_used, order_subsarray, &order_subsarray[order_subs_used - 1]);
+	*status = yed_subscript_next(varname, order_subs_used, order_subsarray);
 	return (is_array && (YDB_OK == *status));
 }
 

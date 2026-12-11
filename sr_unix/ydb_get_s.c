@@ -123,8 +123,8 @@ int ydb_get_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *su
 				ret = YDB_ERR_LVUNDEF;
 			else
 			{	/* Copy value to return buffer */
-				SET_YDB_BUFF_T_FROM_MVAL(ret_value, &src_lv->v, "NULL ret_value->buf_addr",	\
-					LYDBRTNNAME(LYDB_RTN_GET));
+				SET_YDB_BUFF_T_FROM_MVAL_OR_INVSTRLEN(ret_value, &src_lv->v, "NULL ret_value->buf_addr",	\
+					LYDBRTNNAME(LYDB_RTN_GET), ret);
 			}
 			break;
 		case LYDB_VARREF_GLOBAL:
@@ -152,8 +152,8 @@ int ydb_get_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *su
 				ret = -(TREF(ydb_error_code));
 			} else
 			{	/* Copy value to return buffer */
-				SET_YDB_BUFF_T_FROM_MVAL(ret_value, &get_value, "NULL ret_value->buf_addr",	\
-					LYDBRTNNAME(LYDB_RTN_GET));
+				SET_YDB_BUFF_T_FROM_MVAL_OR_INVSTRLEN(ret_value, &get_value, "NULL ret_value->buf_addr",	\
+					LYDBRTNNAME(LYDB_RTN_GET), ret);
 			}
 			break;
 		default:
