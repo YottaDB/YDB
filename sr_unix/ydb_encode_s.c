@@ -762,8 +762,9 @@ STATICFNDEF int yed_encode_array(const ydb_buffer_t *varname, int subs_used, con
 
 /*
  * Tests if the subscript level fits the pattern of a JSON array: its first subscript is 0, the next is 1, and so on,
- * each an integer 1 more than the one before, until the level ends. Sets status to YDB_OK or to what
- * ydb_subscript_next_s() returned if it failed, in which case it returns FALSE. Unless it fails, it leaves the level's
+ * each an integer 1 more than the one before, until the level ends, with no "" or string subscript after the integers.
+ * Sets status to YDB_OK or to what ydb_subscript_next_s() or ydb_subscript_previous_s() returned if it failed, in which
+ * case it returns FALSE. Unless it fails, it leaves the level's
  * subscript at the first node at that level.
  */
 STATICFNDEF boolean_t yed_array_test(const ydb_buffer_t *varname, int order_subs_used, ydb_buffer_t *order_subsarray,
@@ -783,12 +784,32 @@ STATICFNDEF boolean_t yed_array_test(const ydb_buffer_t *varname, int order_subs
 			break;
 		prev_value_ll = value_ll;
 	}
-	/* YDB_ERR_NODEEND is not a real error - it means every subscript at the level fit the pattern */
+	/* YDB_ERR_NODEEND is not a real error - it means every subscript at the level up to its end or to a "" subscript
+	 * fit the pattern
+	 */
 	is_array = (YDB_ERR_NODEEND == *status);
 	if (!is_array && (YDB_OK != *status))
 		return FALSE;
-	/* Reset the last subscript to an empty string and then to the first node at this level */
 	order_subsarray[order_subs_used - 1].len_used = 0;
+	if (is_array)
+	{	/* ydb_subscript_next_s() returns YDB_ERR_NODEEND for a "" subscript too, which follows the integers, and
+		 * comes before any string, with GT.M null collation. So the level fits the pattern only if its last
+		 * subscript is the last integer found above. ydb_subscript_previous_s() of "" returns the last subscript of
+		 * the level, and YDB_ERR_NODEEND if that is "", as the level has at least the subscript 0.
+		 */
+		*status = ydb_subscript_previous_s(varname, order_subs_used, order_subsarray,
+				&order_subsarray[order_subs_used - 1]);
+		if (YDB_ERR_NODEEND == *status)
+		{
+			is_array = FALSE;
+			*status = YDB_OK;
+		} else if (YDB_OK != *status)
+			return FALSE;
+		else
+			is_array = (yed_is_integer(order_subsarray[order_subs_used - 1], &value_ll) && (prev_value_ll == value_ll));
+		order_subsarray[order_subs_used - 1].len_used = 0;
+	}
+	/* Reset the last subscript to the first node at this level */
 	*status = ydb_subscript_next_s(varname, order_subs_used, order_subsarray, &order_subsarray[order_subs_used - 1]);
 	return (is_array && (YDB_OK == *status));
 }

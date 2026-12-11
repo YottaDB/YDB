@@ -38,6 +38,7 @@ GBLREF spdesc		stringpool;
 GBLREF symval		*curr_symval;
 GBLREF unsigned char	*msp, *stackwarn, *stacktop;
 GBLREF int		zyencode_args;
+GBLREF boolean_t	yed_lydb_rtn;
 
 LITREF	mval		literal_null;
 
@@ -155,9 +156,11 @@ void op_fnquery_va(int sbscnt, mval *dst, va_list var)
 			 * stripping it lets $QUERY(x(...,"")) return the first node at that level. With standard null
 			 * collation, a null subscript collates before every other subscript, so the last subscript is instead
 			 * looked up like any other subscript, which returns the node that follows x(...,""), never x(...,"")
-			 * itself.
+			 * itself. ydb_encode_s() (yed_lydb_rtn is TRUE) walks a tree from node to node, so it needs the node that
+			 * follows x(...,""), and the last subscript is looked up like any other subscript then too.
 			 */
-			else if ((nexti == sbscnt) && !is_sqlnull && (0 == arg1->str.len) && !TREF(local_collseq_stdnull))
+			else if ((nexti == sbscnt) && !is_sqlnull && (0 == arg1->str.len) && !TREF(local_collseq_stdnull)
+					&& !yed_lydb_rtn)
 			{	/* The last search argument is a null string. For this situation, there is the possibility
 				 * of a syntax collision if (1) the user had (for example) specified $Q(a(1,3,"") to get
 				 * the first a(1,3,x) node or (2) this is the "next" element that was legitimately returned

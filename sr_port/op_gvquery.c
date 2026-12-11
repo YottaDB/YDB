@@ -2,7 +2,7 @@
  *								*
  * Copyright 2001, 2013 Fidelity Information Services, Inc	*
  *								*
- * Copyright (c) 2017-2025 YottaDB LLC and/or its subsidiaries. *
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries. *
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -35,6 +35,7 @@ GBLREF spdesc		stringpool;
 GBLREF gd_region	*gv_cur_region;
 GBLREF mstr             extnam_str;
 GBLREF int		zyencode_args;
+GBLREF boolean_t	yed_lydb_rtn;
 
 /* This function is the entry point for $query(gvn) or $query(gvn,1) that indicates a "formward" query.
  * "gv_currkey" already points to the input "gvn".
@@ -74,7 +75,10 @@ void op_gvquery(mval *v)
 	acc_meth = REG_ACC_METH(gv_cur_region);
 	/* Modify gv_currkey such that a gvcst_search of the resulting key will find the next available record in collation order */
 	assert(dba_usr != acc_meth);
-	if (TREF(gv_last_subsc_null) && (NEVER == gv_cur_region->std_null_coll))
+	/* ydb_encode_s() (yed_lydb_rtn is TRUE) walks a tree from node to node, so it needs the node that follows a key that
+	 * ends in a null subscript, never the first subscript at that level.
+	 */
+	if (TREF(gv_last_subsc_null) && (NEVER == gv_cur_region->std_null_coll) && !yed_lydb_rtn)
 	{	/* Treat null subscript specification as a special meaning (to get the first subscript) */
 		if ((last_gvquery_key->end != gv_currkey->end)
 		    || memcmp(last_gvquery_key->base, gv_currkey->base, last_gvquery_key->end))
