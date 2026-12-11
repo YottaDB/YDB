@@ -292,7 +292,9 @@ gd_addr *gd_load(mstr *v, boolean_t force_load)
 {
 	void			*file_ptr; /* is a temporary structure as the file open and manipulations are currently stubs */
 	header_struct		*header, temp_head, disp_head;
-	gd_addr			*table, *gd_addr_ptr;
+	gd_addr			*table;
+	gdr_name		*name;
+	gd_id			file_id;
 	gd_binding		*map, *map_top, *next_stats_map;
 	gd_region		*reg, *reg_top, *first_stats_reg;
 	uint4			t_offset, size;
@@ -313,12 +315,13 @@ gd_addr *gd_load(mstr *v, boolean_t force_load)
 	/* If "force_load" is TRUE, we should not be looking at our cache of already loaded gld files */
 	if (!force_load)
 	{
-		for (gd_addr_ptr = gd_addr_head;  gd_addr_ptr;  gd_addr_ptr = gd_addr_ptr->link)
+		get_gd_file_id(file_ptr, &file_id);
+		for (name = gdr_name_head;  name;  name = (gdr_name *)name->link)
 		{	/* if already open then return old structure */
-			if (comp_gd_addr(gd_addr_ptr, file_ptr))
+			if (comp_gd_addr(name, &file_id, v))
 			{
 				close_gd_file(file_ptr);
-				return gd_addr_ptr;
+				return name->gd_ptr;
 			}
 		}
 	}

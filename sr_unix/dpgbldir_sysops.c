@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2024 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -83,8 +83,9 @@ mstr *get_name(mstr *ms)
 			VARLSTCNT(9) ERR_ZGBLDIRACC, 6, ms->len, ms->addr, LEN_AND_LIT(""), LEN_AND_LIT(""), status);
 	new = (mstr *)malloc(SIZEOF(mstr));
 	new->len = pblk.b_esl;
-	new->addr = (char *)malloc(pblk.b_esl);
+	new->addr = (char *)malloc(pblk.b_esl + 1);
 	memcpy(new->addr, pblk.buffer, pblk.b_esl);
+	new->addr[pblk.b_esl] = '\0';	/* Null terminate for "comp_gd_addr()", which passes the name to stat() */
 	return new;
 }
 
@@ -135,29 +136,51 @@ void *open_gd_file(mstr *v)
 	return (void *)fp;
 }
 
-bool comp_gd_addr(gd_addr *gd_ptr, file_pointer *file_ptr)
+/* "file_id" is the device and inode of the gld file that the caller opened with the path "file_path" */
+bool comp_gd_addr(gdr_name *name, gd_id *file_id, mstr *file_path)
 {
-	int fstat_res;
-	struct stat buf;
+	int		stat_res;
+	struct stat	buf;
 
-	FSTAT_FILE(file_ptr->fd, &buf, fstat_res);
-	if (-1 == fstat_res)
-		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(9) ERR_ZGBLDIRACC, 6, file_ptr->v.len, file_ptr->v.addr,
-			LEN_AND_LIT(""), LEN_AND_LIT(""), errno);
-	return is_gdid_stat_identical(gd_ptr->id, &buf);
+	/* Compare the current file id (device and inode) of the gld file to be opened, "file_id", against the file id
+	 * of a previously opened gld file, recorded in "name->gd_ptr->id" when that file was loaded. If they differ,
+	 * the two are different files and "name->gd_ptr" cannot be reused. If they match, the two may still be
+	 * different files (see below).
+	 */
+	if (!is_gdid_gdid_identical(name->gd_ptr->id, file_id))
+		return FALSE;
+	/* The two are the same file only if the gld file that "name->gd_ptr" was loaded from still exists. If that
+	 * file has been deleted (or replaced by a rename, as GDE does), the file system can give that inode to a new
+	 * file. So check that "name->exp_name", a path that "name->gd_ptr" was loaded from, still names a file with
+	 * that file id. The caller checks the "gdr_name_head" entry of every path that a global directory was loaded
+	 * through, so one path that still names the file is enough, and if none does, the caller loads the file
+	 * afresh. If "name->exp_name" is "file_path", the caller just found that file id through that path, so no
+	 * stat() is needed.
+	 */
+	if ((name->exp_name.len == file_path->len) && !memcmp(name->exp_name.addr, file_path->addr, file_path->len))
+		return TRUE;
+	assert('\0' == name->exp_name.addr[name->exp_name.len]);	/* "get_name()" null terminates "exp_name" */
+	STAT_FILE(name->exp_name.addr, &buf, stat_res);
+	return ((0 == stat_res) && is_gdid_stat_identical(name->gd_ptr->id, &buf));
 }
 
-void fill_gd_addr_id(gd_addr *gd_ptr, file_pointer *file_ptr)
+void get_gd_file_id(file_pointer *file_ptr, gd_id *file_id)
 {
 	int fstat_res;
 	struct stat buf;
 
-	gd_ptr->id = (gd_id *)malloc(SIZEOF(gd_id));
 	FSTAT_FILE(file_ptr->fd, &buf, fstat_res);
 	if (-1 == fstat_res)
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(9) ERR_ZGBLDIRACC, 6, file_ptr->v.len, file_ptr->v.addr,
 			LEN_AND_LIT(""), LEN_AND_LIT(""), errno);
-	set_gdid_from_stat(gd_ptr->id, &buf);
+	set_gdid_from_stat(file_id, &buf);
+	return;
+}
+
+void fill_gd_addr_id(gd_addr *gd_ptr, file_pointer *file_ptr)
+{
+	gd_ptr->id = (gd_id *)malloc(SIZEOF(gd_id));
+	get_gd_file_id(file_ptr, gd_ptr->id);
 	return;
 }
 void close_gd_file(file_pointer *file_ptr)
