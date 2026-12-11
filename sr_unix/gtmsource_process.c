@@ -182,8 +182,9 @@
 	NEXT_RENEGOTIATE_HRTBT = FALSE;												\
 	HRTBT_CNT = 0;														\
 	GTMSOURCE_LOCAL->prev_renegotiate_time = GTMSOURCE_LOCAL->next_renegotiate_time;					\
-	GTMSOURCE_LOCAL->next_renegotiate_time											\
-		= (uint4)time(NULL) + (RENEGOTIATE_FACTOR * GTMSOURCE_LOCAL->connect_parms[GTMSOURCE_CONN_HEARTBEAT_PERIOD]);	\
+	/* A RENEGOTIATE_FACTOR of 0 means no renegotiation, so none is scheduled */						\
+	GTMSOURCE_LOCAL->next_renegotiate_time = (0 == RENEGOTIATE_FACTOR) ? 0							\
+		: (uint4)time(NULL) + (RENEGOTIATE_FACTOR * GTMSOURCE_LOCAL->connect_parms[GTMSOURCE_CONN_HEARTBEAT_PERIOD]);	\
 }
 
 #define	PHASE2_COMMIT_WAIT_CNT	8	/* 8 iterations of each 1 msec sleep before we decide to invoke "repl_phase2_cleanup" */
