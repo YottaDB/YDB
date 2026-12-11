@@ -291,6 +291,10 @@ typedef enum {
 						 * milliseconds after its side of a TLS/SSL handshake completes, so a Receiver
 						 * Server that rejects its certificate (with TLS 1.3, after that point) closes
 						 * the connection before the Source Server sends its next message */
+	WBTEST_CTRAP_DURING_CTRAP_RESET,	/* 420 : When mdb_condition_handler() resets the event of a CTRAP error, a CTRAP
+						 * character (the param_val of the ctrap event) arrives between the transfer
+						 * table reset and the event state reset, and op_unwind() then makes another
+						 * one arrive right after its last event pop */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {

@@ -98,9 +98,12 @@
 #include "caller_id.h"
 #include "bool_zysqlnull.h"
 #include "lckclr.h"
+#include "std_dev_outbndset.h"
+#include "wbox_test_init.h"
 
 GBLREF	boolean_t		created_core, dont_want_core, hup_on, in_gvcst_incr, prin_dm_io, prin_in_dev_failure,
-				prin_out_dev_failure, run_time;
+				multi_thread_in_use, prin_out_dev_failure, run_time,
+				wbox_ctrap_after_unwind;
 GBLREF	boolean_t		ztrap_explicit_null;		/* whether $ZTRAP was explicitly set to NULL in this frame */
 GBLREF	dollar_ecode_type	dollar_ecode;			/* structure containing $ECODE related information */
 GBLREF	dollar_stack_type	dollar_stack;
@@ -261,8 +264,10 @@ CONDITION_HANDLER(mdb_condition_handler)
 	boolean_t		error_in_zyerror;
 	boolean_t		compile_time;
 	boolean_t		repeat_error, etrap_handling, reset_mpc;
-	boolean_t		hangup;
+	boolean_t		already_ev_handling, hangup;
 	int			level, rc;
+	int4			ob_event;
+	intrpt_state_t		ob_prev_intrpt_state;
 	boolean_t		reserve_sock_dev = FALSE;
 	unix_db_info		*udi;
 	stack_frame		*lcl_error_frame;
@@ -742,7 +747,8 @@ CONDITION_HANDLER(mdb_condition_handler)
 	{
 		if (outofband && !repeat_error)
 		{	/* don't need to do this again if re-throwing the error */
-			assert((hangup ? sighup : ctrap) == outofband);
+			ob_event = outofband;
+			assert((hangup ? sighup : ctrap) == ob_event);
 			if (hangup)
 			{
 				assert(hup_on || prin_in_dev_failure);
@@ -750,9 +756,31 @@ CONDITION_HANDLER(mdb_condition_handler)
 				prin_in_dev_failure = prin_out_dev_failure = TRUE;
 				hup_on = FALSE;	/* normally there's only 1, but sigproc could cause multiple; app can reset it  */
 			}
-			TAREF1(save_xfer_root, outofband).event_state = active;
-			real_xfer_reset(outofband);
-			TAREF1(save_xfer_root, outofband).event_state = not_in_play;	/* sighup & ctrap both headed to trap */
+			/* Take the event this error is for out of play. "real_xfer_reset()" restores the normal transfer table
+			 * entries and sets "outofband" to "no_event", which is why the event is saved in "ob_event" first, and the
+			 * event state is reset after that. Both are done with event interrupts deferred. Otherwise a CTRAP (or
+			 * SIGHUP) that arrives between them would put the interrupt entries back in the transfer table and mark the
+			 * event pending (see "xfer_set_handlers()"), and the event state reset would then mark the event not in
+			 * play, leaving interrupt entries in the transfer table with no event in play, which "async_action()"
+			 * reports with an assertpro(). A CTRAP that arrives while event interrupts are deferred is acted on when
+			 * they are enabled again.
+			 */
+			/* As in "real_xfer_reset()" and "xfer_set_handlers()": defer unless already deferred or AIO is in use */
+			if (!(already_ev_handling = ((INTRPT_IN_EVENT_HANDLING == intrpt_ok_state) || multi_thread_in_use)))
+				DEFER_INTERRUPTS(INTRPT_IN_EVENT_HANDLING, ob_prev_intrpt_state);
+			TAREF1(save_xfer_root, ob_event).event_state = active;
+			real_xfer_reset(ob_event);
+#			ifdef DEBUG
+			if (WBTEST_ENABLED(WBTEST_CTRAP_DURING_CTRAP_RESET) && (ctrap == ob_event))
+				std_dev_outbndset(TAREF1(save_xfer_root, ctrap).param_val);
+#			endif
+			TAREF1(save_xfer_root, ob_event).event_state = not_in_play;	/* sighup & ctrap both headed to trap */
+			if (!already_ev_handling)
+				ENABLE_EVENT_INTERRUPTS(ob_prev_intrpt_state);
+#			ifdef DEBUG
+			if (WBTEST_ENABLED(WBTEST_CTRAP_DURING_CTRAP_RESET) && (ctrap == ob_event))
+				wbox_ctrap_after_unwind = TRUE;	/* and op_unwind() simulates a second CTRAP */
+#			endif
 		}
 		if (!trans_action && !dm_action && !(frame_pointer->type & SFT_DM))
 		{

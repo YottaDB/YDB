@@ -50,8 +50,10 @@
 #include "bool_zysqlnull.h"
 #include "try_event_pop.h"
 #include "lckclr.h"
+#include "std_dev_outbndset.h"
+#include "wbox_test_init.h"
 
-GBLREF	boolean_t	dollar_truth, is_tracing_on, skip_error_ret;
+GBLREF	boolean_t	dollar_truth, is_tracing_on, skip_error_ret, wbox_ctrap_after_unwind;
 GBLREF	mval		*alias_retarg;
 GBLREF	mv_stent	*mv_chain;
 GBLREF	stack_frame	*error_frame, *frame_pointer, *zyerr_frame;
@@ -178,5 +180,13 @@ void op_unwind(void)
 	 * the hounds.
 	 */
 	TRY_EVENT_POP;
+#	ifdef DEBUG
+	if (wbox_ctrap_after_unwind && WBTEST_ENABLED(WBTEST_CTRAP_DURING_CTRAP_RESET))
+	{	/* a CTRAP after the last event pop before the next M line, see the mdb_condition_handler() part of the test */
+		wbox_ctrap_after_unwind = FALSE;
+		ydb_white_box_test_case_enabled = FALSE;
+		std_dev_outbndset(TAREF1(save_xfer_root, ctrap).param_val);
+	}
+#	endif
 	return;
 }

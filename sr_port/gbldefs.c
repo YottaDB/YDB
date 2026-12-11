@@ -951,6 +951,7 @@ GBLDEF	boolean_t	ydb_white_box_test_case_enabled;
 GBLDEF	int		ydb_white_box_test_case_number;
 GBLDEF	int		ydb_white_box_test_case_count;
 GBLDEF	int		gtm_wbox_input_test_case_count; /* VMS allows maximum 31 characters for external identifer */
+GBLDEF	boolean_t	wbox_ctrap_after_unwind;	/* WBTEST_CTRAP_DURING_CTRAP_RESET : op_unwind() simulates a CTRAP */
 GBLDEF	boolean_t	stringpool_unusable;		/* Set to TRUE by any function that does not expect any of its function
 							 * callgraph to use/expand the stringpool.
 							 */
