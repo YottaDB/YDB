@@ -145,9 +145,10 @@ void op_zydecode(void)
 					{
 						/* double it to reduce the number of potential allocations */
 						realloc_size = (json_size + value->str.len) * 2;
-						tjson = realloc(zydecode_json.address, realloc_size);
+						tjson = system_realloc(zydecode_json.address, realloc_size);
 						if (NULL == tjson)
 						{
+							err = errno;	/* Saved first, as the calls below can change errno */
 							/* free() is not used because of realloc() use which
 							 * gtm_malloc() does not support
 							 */
@@ -155,7 +156,6 @@ void op_zydecode(void)
 							/* Need to set NULL to ensure no double free() can happen */
 							zydecode_json.address = NULL;
 							zydecode_json.length = 0;
-							err = errno;
 							/* store destination as naked indicator in gv_currkey */
 							gvname_env_restore(gblp1);
 							POP_MV_STENT();	/* subsc */
@@ -164,7 +164,7 @@ void op_zydecode(void)
 							SNPRINTF(error_str, YDB_MAX_ERRORMSG,
 								"realloc(): %s while allocating %zu bytes",
 								STRERROR(err), realloc_size);
-							rts_error_csa(CSA_ARG(NULL) VARLSTCNT(9) ERR_ZYDECODEINCOMPL, 0,
+							rts_error_csa(CSA_ARG(NULL) VARLSTCNT(10) ERR_ZYDECODEINCOMPL, 0,
 								ERR_SYSCALL, 5, RTS_ERROR_STRING(error_str), CALLFROM, err);
 						}
 						zydecode_json.address = tjson;
@@ -278,9 +278,10 @@ void op_zydecode(void)
 					{
 						/* double it to reduce the number of potential allocations */
 						realloc_size = (json_size + value->str.len) * 2;
-						tjson = realloc(zydecode_json.address, realloc_size);
+						tjson = system_realloc(zydecode_json.address, realloc_size);
 						if (NULL == tjson)
 						{
+							err = errno;	/* Saved first, as the calls below can change errno */
 							/* free() is not used because of realloc() use which
 							 * gtm_malloc() does not support
 							 */
@@ -288,7 +289,6 @@ void op_zydecode(void)
 							/* Need to set NULL to ensure no double free() can happen */
 							zydecode_json.address = NULL;
 							zydecode_json.length = 0;
-							err = errno;
 							/* kill "dst" and parents as applicable if $data(dst)=0 */
 							UNDO_ACTIVE_LV(actlv_op_zydecode3);
 							/* store source as naked indicator in gv_currkey */
@@ -299,7 +299,7 @@ void op_zydecode(void)
 							SNPRINTF(error_str, YDB_MAX_ERRORMSG,
 								"realloc(): %s while allocating %zu bytes",
 								STRERROR(err), realloc_size);
-							rts_error_csa(CSA_ARG(NULL) VARLSTCNT(9) ERR_ZYDECODEINCOMPL, 0,
+							rts_error_csa(CSA_ARG(NULL) VARLSTCNT(10) ERR_ZYDECODEINCOMPL, 0,
 								ERR_SYSCALL, 5, RTS_ERROR_STRING(error_str), CALLFROM, err);
 						}
 						zydecode_json.address = tjson;
@@ -413,9 +413,10 @@ void op_zydecode(void)
 					{
 						/* double it to reduce the number of potential allocations */
 						realloc_size = (json_size + dst_lv->v.str.len) * 2;
-						tjson = realloc(zydecode_json.address, realloc_size);
+						tjson = system_realloc(zydecode_json.address, realloc_size);
 						if (NULL == tjson)
 						{
+							err = errno;	/* Saved first, as the calls below can change errno */
 							/* free() is not used because of realloc() use which
 							 * gtm_malloc() does not support
 							 */
@@ -423,7 +424,6 @@ void op_zydecode(void)
 							/* Need to set NULL to ensure no double free() can happen */
 							zydecode_json.address = NULL;
 							zydecode_json.length = 0;
-							err = errno;
 							/* kill "dst" and parents as applicable if $data(dst)=0 */
 							UNDO_ACTIVE_LV(actlv_op_zydecode3);
 							POP_MV_STENT();	/* subsc */
@@ -432,7 +432,7 @@ void op_zydecode(void)
 							SNPRINTF(error_str, YDB_MAX_ERRORMSG,
 								"realloc(): %s while allocating %zu bytes",
 								STRERROR(err), realloc_size);
-							rts_error_csa(CSA_ARG(NULL) VARLSTCNT(9) ERR_ZYDECODEINCOMPL, 0,
+							rts_error_csa(CSA_ARG(NULL) VARLSTCNT(10) ERR_ZYDECODEINCOMPL, 0,
 								ERR_SYSCALL, 5, RTS_ERROR_STRING(error_str), CALLFROM, err);
 						}
 						zydecode_json.address = tjson;
@@ -515,9 +515,10 @@ void op_zydecode(void)
 					{
 						/* double it to reduce the number of potential allocations */
 						realloc_size = (json_size + dst_lv->v.str.len) * 2;
-						tjson = realloc(zydecode_json.address, realloc_size);
+						tjson = system_realloc(zydecode_json.address, realloc_size);
 						if (NULL == tjson)
 						{
+							err = errno;	/* Saved first, as the calls below can change errno */
 							/* free() is not used because of realloc() use which
 							 * gtm_malloc() does not support
 							 */
@@ -525,13 +526,12 @@ void op_zydecode(void)
 							/* Need to set NULL to ensure no double free() can happen */
 							zydecode_json.address = NULL;
 							zydecode_json.length = 0;
-							err = errno;
 							/* store destination as naked indicator in gv_currkey */
 							gvname_env_restore(gblp1);
 							SNPRINTF(error_str, YDB_MAX_ERRORMSG,
 								"realloc(): %s while allocating %zu bytes",
 								STRERROR(err), realloc_size);
-							rts_error_csa(CSA_ARG(NULL) VARLSTCNT(9) ERR_ZYDECODEINCOMPL, 0,
+							rts_error_csa(CSA_ARG(NULL) VARLSTCNT(10) ERR_ZYDECODEINCOMPL, 0,
 								ERR_SYSCALL, 5, RTS_ERROR_STRING(error_str), CALLFROM, err);
 						}
 						zydecode_json.address = tjson;

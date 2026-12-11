@@ -316,6 +316,9 @@ typedef enum {
 	WBTEST_ORLBK_FTOK_HELD_BY_OTHER,	/* 426 : ONLINE ROLLBACK, in "mur_close_files" before it tries to get the ftok
 						 * semaphore of the replication instance file, waits until another process
 						 * holds that ftok semaphore */
+	WBTEST_SYSTEM_REALLOC_FAIL,		/* 427 : With ydb_white_box_test_case_count at N, every Nth call of
+						 * "system_realloc()" fails without calling "realloc()", returning NULL
+						 * with errno ENOMEM as "realloc()" does when there is no memory */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {

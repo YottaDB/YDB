@@ -1504,6 +1504,7 @@ void *system_malloc(size_t size);
 /* If the below declaration changes, corresponding changes in gtmxc_types.h needs to be done. */
 void gtm_free(void *addr);
 void system_free(void *addr);
+void *system_realloc(void *addr, size_t size);
 int gtm_memcmp (const void *, const void *, size_t);
 DEBUG_ONLY(void printMallocInfo(void);)
 char is_ident(mstr *v);

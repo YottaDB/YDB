@@ -296,7 +296,6 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 	 */
 	{
 		yed_dump_t	dump;
-		intrpt_state_t	prev_intrpt_state;
 		char		*buf, error_str[YDB_MAX_ERRORMSG];
 
 		dump.size = YED_DUMP_SIZE;
@@ -323,9 +322,7 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 		dump.buf[dump.used] = '\0';
 		if ((dump.used + 1) < dump.size)
 		{	/* Give back what growing the buffer left unused */
-			DEFER_INTERRUPTS(INTRPT_IN_FUNC_WITH_MALLOC, prev_intrpt_state);
-			buf = realloc(dump.buf, dump.used + 1);
-			ENABLE_INTERRUPTS(INTRPT_IN_FUNC_WITH_MALLOC, prev_intrpt_state);
+			buf = system_realloc(dump.buf, dump.used + 1);
 			if (NULL != buf)
 				dump.buf = buf;
 		}
@@ -1504,32 +1501,27 @@ STATICFNDEF inline char *yed_node_name(const ydb_buffer_t *varname, int subs_use
 
 /*
  * Called by json_dump_callback() for each piece of the JSON it writes. Appends the piece to the buffer in data, which
- * is a yed_dump_t, and when the buffer has no room for it and a NUL after it, makes the buffer at least twice as long,
- * so it is grown only a few times. A piece longer than that gets room for itself and YED_DUMP_SIZE bytes more, for the
- * pieces after it, such as the quote that ends a long string. realloc() can grow the buffer where it is, without
- * copying it, when the memory after it is free. If realloc() fails, the buffer is left as it was, the size and errno
- * are saved for yed_encode_json() to report, and it returns -1, which has json_dump_callback() stop and return -1,
- * except for the key of an object, which Jansson leaves out before it goes on with the rest of the JSON.
+ * is a yed_dump_t, and when the buffer has no room for it and a NUL after it, makes the buffer at least twice as long
+ * with system_realloc(), so it is grown only a few times. A piece longer than that gets room for itself and
+ * YED_DUMP_SIZE bytes more, for the pieces after it, such as the quote that ends a long string. realloc() can grow the
+ * buffer where it is, without copying it, when the memory after it is free. If it fails, the buffer is left as it was,
+ * the size and errno are saved for yed_encode_json() to report, and it returns -1, which has json_dump_callback() stop
+ * and return -1, except for the key of an object, which Jansson leaves out before it goes on with the rest of the JSON.
  */
 STATICFNDEF int yed_dump_append(const char *piece, size_t len, void *data)
 {
 	yed_dump_t	*dump = data;
-	intrpt_state_t	prev_intrpt_state;
 	char		*buf;
 	size_t		size;
-	int		save_errno;
 
 	if ((dump->used + len) >= dump->size)
 	{
 		size = MAX(2 * dump->size, dump->used + len + YED_DUMP_SIZE);
-		DEFER_INTERRUPTS(INTRPT_IN_FUNC_WITH_MALLOC, prev_intrpt_state);
-		buf = realloc(dump->buf, size);
-		save_errno = errno;
-		ENABLE_INTERRUPTS(INTRPT_IN_FUNC_WITH_MALLOC, prev_intrpt_state);
+		buf = system_realloc(dump->buf, size);
 		if (NULL == buf)
 		{
 			dump->failed_size = size;
-			dump->failed_errno = save_errno;
+			dump->failed_errno = errno;
 			return -1;
 		}
 		dump->buf = buf;

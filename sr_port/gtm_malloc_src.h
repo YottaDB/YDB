@@ -127,11 +127,14 @@
 #if !defined(DEBUG) || defined(PRO_BUILD)
 #define WBTEST_HOLD_FORK_LOCK_IN_MALLOC_ONLY(SIZE)
 #define WBTEST_SIGNAL_IN_GTM_FREE_ONLY
+#define WBTEST_SYSTEM_REALLOC_FAIL_ONLY(FAIL)
 #else
 #define WBTEST_HOLD_FORK_LOCK_IN_MALLOC_ONLY(SIZE)							\
 	WBTEST_ONLY(WBTEST_HOLD_FORK_LOCK_IN_MALLOC, wbox_hold_fork_lock_in_malloc(SIZE);)
 #define WBTEST_SIGNAL_IN_GTM_FREE_ONLY									\
 	WBTEST_ONLY(WBTEST_SIGNAL_IN_GTM_FREE, wbox_signal_in_gtm_free();)
+#define WBTEST_SYSTEM_REALLOC_FAIL_ONLY(FAIL)								\
+	GTM_WHITE_BOX_TEST(WBTEST_SYSTEM_REALLOC_FAIL, FAIL, TRUE)
 #endif
 
 /* #GTM_THREAD_SAFE : The below macro (MALLOC) is thread-safe because caller ensures serialization with locks */
@@ -1503,6 +1506,31 @@ void system_free(void *addr)
 	free(addr);
 	ENABLE_INTERRUPTS(INTRPT_IN_FUNC_WITH_MALLOC, prev_intrpt_state);
 	return;
+}
+
+/* realloc() with interrupts deferred, as in system_malloc() and system_free(). Unlike system_malloc(), it does not
+ * issue an error if it fails, but returns NULL with errno set by realloc() and leaves the memory at addr as it was, so
+ * that the caller can free it and report the error.
+ */
+void *system_realloc(void *addr, size_t size)
+{
+	void		*rval;
+	int		save_errno;
+	boolean_t	fail = FALSE;
+	intrpt_state_t	prev_intrpt_state;
+
+	WBTEST_SYSTEM_REALLOC_FAIL_ONLY(fail);	/* Fail as realloc() does when there is no memory, for the tests of callers */
+	if (fail)
+	{
+		errno = ENOMEM;
+		return NULL;
+	}
+	DEFER_INTERRUPTS(INTRPT_IN_FUNC_WITH_MALLOC, prev_intrpt_state);
+	rval = realloc(addr, size);
+	save_errno = errno;	/* ENABLE_INTERRUPTS can handle a deferred signal, which can change errno */
+	ENABLE_INTERRUPTS(INTRPT_IN_FUNC_WITH_MALLOC, prev_intrpt_state);
+	errno = save_errno;
+	return rval;
 }
 
 #endif
