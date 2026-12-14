@@ -210,15 +210,54 @@ freeze_status	region_freeze_main(gd_region *region, boolean_t freeze, boolean_t 
 						break;	/* Found it to be zero while holding crit. Safe to proceed. */
 					rel_crit(region);	/* A final-retry KILL slipped in. Wait some more. */
 				}
+#				ifdef DEBUG
+				if (WBTEST_ENABLED(WBTEST_FREEZE_KIP_SCAN_AFTER_KILL_ENDS) && !was_crit)
+				{	/* Let the KILL counted in the "kill_in_prog" read above end before "KIP_PIDS_ALIVE" below
+					 * looks in "kip_pid_array" for a live process doing a KILL
+					 */
+					int	wait_counter;
+
+					util_out_print("INFO : WBTEST_FREEZE_KIP_SCAN_AFTER_KILL_ENDS waiting for the KILL to end",
+						TRUE);
+					for (wait_counter = 0; wait_counter < 300; wait_counter++)	/* at most 5 minutes */
+					{
+						KIP_PIDS_ALIVE(csa, kip_alive);
+						if (!kip_alive && !csd->kill_in_prog)
+							break;
+						LONG_SLEEP(1);
+					}
+				}
+#				endif
 				KIP_PIDS_ALIVE(csa, kip_alive);
 				if (!kip_alive)
-				{	/* No process is left that could clear "kill_in_prog". Leave the counter where a
-					 * timeout would have left it, as the state to hand the code below is that same
-					 * state: a wait that is over with "kill_in_prog" still set, which is what returns
-					 * REG_HAS_KIP.
+				{	/* "KIP_PIDS_ALIVE" looks in "kip_pid_array" for a live process doing a KILL, and found
+					 * none. "kill_in_prog" was read above, before "KIP_PIDS_ALIVE" ran, and a KILL that ends
+					 * in between lowers "kill_in_prog" before it removes its pid (see "DECR_KIP"). So finding
+					 * no live process does not show that the KILL counted in "kill_in_prog" has no process
+					 * left. Run "KIP_PIDS_ALIVE" again holding crit, where no KILL can add itself
+					 * ("INCR_KIP" runs holding crit), and only then read "kill_in_prog" again. A pid that
+					 * this second "KIP_PIDS_ALIVE" misses was removed after its count was lowered, so a
+					 * non-zero "kill_in_prog" now belongs to no live process (for example, a process
+					 * killed by kill -9 during its KILL: it runs no exit handling, so "secshr_db_clnup()"
+					 * does not move its count from "kill_in_prog" to "abandoned_kills").
 					 */
-					sleep_counter = MAX_CRIT_TRY;
-					break;
+					if (!was_crit)
+						grab_crit(region, WS_80);
+					KIP_PIDS_ALIVE(csa, kip_alive);
+					SHM_READ_MEMORY_BARRIER;
+					if (!csd->kill_in_prog)
+						break;	/* The KILL finished. Proceed holding crit as the break above does. */
+					if (!kip_alive)
+					{	/* No process is left that could clear "kill_in_prog". Leave the counter where
+						 * a timeout would have left it, as the state to hand the code below is that
+						 * same state: a wait that is over with "kill_in_prog" still set, which is what
+						 * returns REG_HAS_KIP.
+						 */
+						sleep_counter = MAX_CRIT_TRY;
+						break;
+					}
+					if (!was_crit)
+						rel_crit(region);	/* A final-retry KILL slipped in. Wait some more. */
 				}
 				wcs_sleep(sleep_counter);
 			} while (MAX_CRIT_TRY > sleep_counter++);

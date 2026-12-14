@@ -295,6 +295,9 @@ typedef enum {
 						 * character (the param_val of the ctrap event) arrives between the transfer
 						 * table reset and the event state reset, and op_unwind() then makes another
 						 * one arrive right after its last event pop */
+	WBTEST_FREEZE_KIP_SCAN_AFTER_KILL_ENDS,	/* 421 : MUPIP FREEZE, after it reads a non-zero kill_in_prog in the wait
+						 * in region_freeze(), waits until that KILL has ended (kill_in_prog is 0 and
+						 * no pid is left in kip_pid_array) before it scans kip_pid_array */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {
