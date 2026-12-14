@@ -115,6 +115,7 @@ enum cdb_sc mu_split(int cur_level, int i_max_fill, int d_max_fill, int *blks_cr
 			prev_new_blk2_size, curr_blk1_top_off, curr_blk1_last_cmpc, curr_blk1_last_keysz, curr_blk1_last_rec_size,
 			exp_level, curr_new_blk1_size, curr_new_blk2_size;
 	unsigned char 	prev_blk1_last_key[MAX_KEY_SZ + 3], curr_blk1_last_key[MAX_KEY_SZ + 3];
+	boolean_t	max_fill_exceeded;
 	bool		prev_splits_ins_and_curr, curr_splits_ins_and_curr, prev_ins_starts_rt, curr_ins_starts_rt;
 
 	blk_hdr_ptr = (blk_hdr_ptr_t)(gv_target->hist.h[cur_level].buffaddr);
@@ -399,6 +400,7 @@ enum cdb_sc mu_split(int cur_level, int i_max_fill, int d_max_fill, int *blks_cr
 			 * next-to-last record read in by READ_RECORD, or zero on the second loop/uninitialized on the
 			 * first.
 			 */
+			max_fill_exceeded = FALSE;
 			prev_new_blk1_size = curr_new_blk1_size = SIZEOF(blk_hdr);
 			prev_new_blk2_size = curr_new_blk2_size = old_blk1_sz + delta;
 			if ((curr_blk1_top_off >= old_blk1_sz)
@@ -607,14 +609,23 @@ enum cdb_sc mu_split(int cur_level, int i_max_fill, int d_max_fill, int *blks_cr
 							split_point_found = TRUE;	/* do one more iteration */
 					}
 				} else if ((curr_blk1_top_off >= old_blk1_sz)
-						|| (curr_new_blk1_size > max_fill)
 						|| (curr_new_blk1_size > (blk_size - reserve_bytes)))
 					break;
+				else if (curr_new_blk1_size > max_fill)
+				{	/* Stop at the fill factor unless the right block would not fit in a block.
+					 * In that case, move more records to the left block even if it exceeds the fill factor.
+					 */
+					if (prev_new_blk2_size <= blk_size)
+						break;
+					max_fill_exceeded = TRUE;
+				}
 			} /* Finish READ_RECORD for-loop */
 			/* Note that we do not honor the fill factor in case of "mupip reorg -upgrade" hence the
-			 * "(MUPIP_REORG_UPGRADE_IN_PROGRESS != mu_upgrade_in_prog)" check below.
+			 * "(MUPIP_REORG_UPGRADE_IN_PROGRESS != mu_upgrade_in_prog)" check below. Nor do we honor it
+			 * when the right block would not otherwise fit in a block, hence the "max_fill_exceeded" check.
 			 */
-			if ((MUPIP_REORG_UPGRADE_IN_PROGRESS != mu_upgrade_in_prog) && (prev_new_blk1_size > max_fill))
+			if ((MUPIP_REORG_UPGRADE_IN_PROGRESS != mu_upgrade_in_prog) && (prev_new_blk1_size > max_fill)
+					&& !max_fill_exceeded)
 			{	/* If the loop overran its goal somehow, something has gone wrong in the READ_RECORD loop.
 				 * Still, this is not known to be possible.
 				 */
