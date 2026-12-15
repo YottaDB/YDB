@@ -486,6 +486,12 @@ int gtmsource_get_opt(void)
 					return -1;
 				} else if ((0 < renegotiate_interval) && (renegotiate_interval < MIN_RENEGOTIATE_TIMEOUT))
 					renegotiate_interval = MIN_RENEGOTIATE_TIMEOUT;
+				else if (MAX_RENEGOTIATE_TIMEOUT < renegotiate_interval)
+				{	/* A larger value would overflow when converted to seconds below */
+					util_out_print("RENEGOTIATE_INTERVAL [!UL] (in minutes) cannot be greater than [!UL]", TRUE,
+							renegotiate_interval, MAX_RENEGOTIATE_TIMEOUT);
+					return -1;
+				}
 				/* RENEGOTIATE_INTERVAL=0 means no renegotiation, so any HEARTBEAT_PERIOD is allowed */
 				if ((0 < renegotiate_interval) && (gtmsource_options.connect_parms[GTMSOURCE_CONN_HEARTBEAT_PERIOD]
 						> renegotiate_interval * 60))

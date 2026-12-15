@@ -60,6 +60,8 @@ error_def(ERR_TLSCLOSE);
 
 #define DEFAULT_RENEGOTIATE_TIMEOUT	(2 * 60) /* About 2 hours between renegotiation. */
 #define MIN_RENEGOTIATE_TIMEOUT		1
+/* Largest value in minutes whose value in seconds fits in the int4 "renegotiate_interval" field */
+#define MAX_RENEGOTIATE_TIMEOUT		(MAXPOSINT4 / 60)
 
 #define ISSUE_REPLNOTLS(ERRID, STR1, STR2)										\
 MBSTART {														\
