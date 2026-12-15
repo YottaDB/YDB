@@ -22,6 +22,7 @@
 #include "tp_frame.h"		/* needed for golevel.h */
 #include "golevel.h"
 #include "stringpool.h"
+#include "zyencode_zydecode_def.h"
 #ifdef GTM_TRIGGER
 #include "gdsroot.h"
 #include "gdsblk.h"
@@ -126,5 +127,6 @@ void	goframes(int4 frames)
 	 * calls) does not abandon the LOCK, which resumes when the extrinsic returns.
 	 */
 	ABANDON_LOCK_CMD_UNLESS_RESUMED(frame_pointer);
+	ABANDON_ZYENCODE_ZYDECODE_UNLESS_RESUMED(frame_pointer);
 	return;
 }

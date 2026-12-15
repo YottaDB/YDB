@@ -73,9 +73,10 @@ boolean_t	yed_is_canonical(ydb_buffer_t buff);
 boolean_t	yed_is_integer(ydb_buffer_t buff, long long *value);
 
 /* Defined in gbldefs.c */
-GBLREF	boolean_t	yed_encode_running;	/* TRUE while yed_encode_json() runs (for op_gvquery() and op_fnquery()) */
-GBLREF	boolean_t	yed_m_command;		/* TRUE while yed_decode_json() or yed_encode_json() runs for an M command */
-GBLREF	boolean_t	yed_dl_complete;
+GBLREF	boolean_t		yed_encode_running;	/* TRUE while yed_encode_json() runs (for op_gvquery() and op_fnquery()) */
+GBLREF	boolean_t		yed_m_command;		/* TRUE while an M command runs yed_decode_json() or yed_encode_json() */
+GBLREF	libyottadb_routines	yed_save_active_rtn;	/* the routine that YED_INIT found active, for an M command */
+GBLREF	boolean_t		yed_dl_complete;
 
 /* Makes ROUTINE the active routine again after ydb_decode_s() or ydb_encode_s() makes a SimpleAPI call, since that call ends
  * with LIBYOTTADB_DONE (see ENCODE_DECODE_IS_CALLER)
@@ -96,17 +97,19 @@ MBSTART {											\
  * SimpleAPI function is active, as in a trigger that ydb_set_s() fires, so YED_INIT issues SIMPLEAPINEST then, which
  * op_zydecode() and op_zyencode() report as the cause of ZYDECODEINCOMPL or ZYENCODEINCOMPL. M code that ydb_ci_t() or
  * ydb_cip_t() runs has LYDB_RTN_YDB_CI or LYDB_RTN_YDB_CIP active, which the command allows, and YED_DONE makes active
- * again. Each return from yed_decode_json() and yed_encode_json() after YED_INIT must run YED_DONE first.
+ * again. Each return from yed_decode_json() and yed_encode_json() after YED_INIT must run YED_DONE first. YED_INIT keeps
+ * that routine in yed_save_active_rtn, as yed_done_after_zgoto() also makes it active again when a ZGOTO skips YED_DONE.
  */
-#define YED_INIT(ROUTINE, M_COMMAND, SAVE_ACTIVE_RTN)										\
+#define YED_INIT(ROUTINE, M_COMMAND)												\
 MBSTART {															\
 	if (M_COMMAND)														\
 	{															\
-		SAVE_ACTIVE_RTN = TREF(libyottadb_active_rtn);									\
-		if ((LYDB_RTN_NONE != SAVE_ACTIVE_RTN) && (LYDB_RTN_YDB_CI != SAVE_ACTIVE_RTN)					\
-			&& (LYDB_RTN_YDB_CIP != SAVE_ACTIVE_RTN))								\
+		yed_save_active_rtn = TREF(libyottadb_active_rtn);								\
+		if ((LYDB_RTN_NONE != yed_save_active_rtn) && (LYDB_RTN_YDB_CI != yed_save_active_rtn)				\
+			&& (LYDB_RTN_YDB_CIP != yed_save_active_rtn))								\
 		{														\
-			SETUP_GENERIC_ERROR_2PARMS(YDB_ERR_SIMPLEAPINEST, LYDBRTNNAME(SAVE_ACTIVE_RTN), LYDBRTNNAME(ROUTINE));	\
+			SETUP_GENERIC_ERROR_2PARMS(YDB_ERR_SIMPLEAPINEST, LYDBRTNNAME(yed_save_active_rtn),			\
+				LYDBRTNNAME(ROUTINE));										\
 			return YDB_ERR_SIMPLEAPINEST;										\
 		}														\
 		assert(!yed_m_command);												\
@@ -116,12 +119,12 @@ MBSTART {															\
 		LIBYOTTADB_INIT(ROUTINE, (int));										\
 } MBEND
 
-#define YED_DONE(M_COMMAND, SAVE_ACTIVE_RTN)											\
+#define YED_DONE(M_COMMAND)													\
 MBSTART {															\
 	if (M_COMMAND)														\
 	{															\
 		yed_m_command = FALSE;												\
-		TREF(libyottadb_active_rtn) = SAVE_ACTIVE_RTN;									\
+		TREF(libyottadb_active_rtn) = yed_save_active_rtn;								\
 	} else															\
 		LIBYOTTADB_DONE;												\
 } MBEND

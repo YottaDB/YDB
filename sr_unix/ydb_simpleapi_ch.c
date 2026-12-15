@@ -90,6 +90,7 @@ GBLREF	pthread_mutex_t		thread_mutex;
 GBLREF	uint4			process_id;
 GBLREF  mval			dollar_zstatus;
 GBLREF	boolean_t		yed_m_command;
+GBLREF	boolean_t		zgoto_abandoned_zydecode;
 GBLREF	unsigned short		lks_this_cmd;
 #ifdef DEBUG
 GBLREF	char			*thread_mutex_holder_rtn;
@@ -122,7 +123,13 @@ CONDITION_HANDLER(ydb_simpleapi_ch)
 		was_holder = !IS_LIBPTHREAD_MUTEX_LOCK_HOLDER;
 		PTHREAD_MUTEX_UNLOCK_IF_NEEDED(was_holder);
 	}
-	if (ERR_REPEATERROR == SIGNAL)
+	/* ERR_REPEATERROR is normally a rethrown error, so replace ERR_REPEATERROR with the primary error that $ECODE last
+	 * recorded. MUM_TSTART also signals ERR_REPEATERROR after a ZGOTO out of a trigger, which is no error. If the ydb_set_s()
+	 * of ZYDECODE fired that trigger (zgoto_abandoned_zydecode is TRUE, see END_ZYDECODE_IF_ABANDONED), skip the replacement
+	 * and leave SIGNAL as ERR_REPEATERROR. ydb_set_s() then returns YDB_ERR_REPEATERROR, which ends the decode, and the
+	 * ERR_REPEATERROR check below skips set_zstatus(), so $ZSTATUS and $ECODE stay as they are.
+	 */
+	if ((ERR_REPEATERROR == SIGNAL) && !zgoto_abandoned_zydecode)
 		arg = SIGNAL = dollar_ecode.error_last_ecode;	/* Rethrown error. Get primary error code */
 	/* The mstrs that were part of the current ydb_*_s() call and were being protected from "stp_gcol" through a global
 	 * array no longer need that protection since we are about to exit from the ydb_*_s() call. So clear the global array index.

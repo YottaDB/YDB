@@ -19,12 +19,14 @@
 #include "libyottadb_int.h"
 #include "ydb_encode_decode.h"
 #include "op_zyencode_zydecode.h"		/* for zydecode_glvn_ptr */
+#include "zyencode_zydecode_def.h"		/* for yed_done_after_zgoto() */
 #include "dlopen_handle_array.h"
 #include "namelook.h"
 #include "deferred_events_queue.h"
 
 GBLREF	volatile int4		outofband;
 GBLREF	zydecode_glvn_ptr	dglvnp;
+GBLREF	ydb_buffer_t		zydecode_subs[];
 
 /* Jansson function pointers, set by yed_dl_load(), that ydb_encode_s.c also uses */
 GBLDEF	json_t		*(*yed_new_object)(void),
@@ -55,9 +57,13 @@ STATICDEF	double		(*yed_get_real_value)(const json_t *);
 
 STATICDEF	ydb_var_types	decode_type;
 STATICDEF	locale_t	yed_c_locale = (locale_t)0;	/* The C locale; see yed_dl_load() */
+/* What yed_decode_json() allocates, here and not in its frame, so that yed_done_after_zgoto() can free it */
+STATICDEF	json_t		*yed_decode_tree;	/* The Jansson tree of the JSON */
+STATICDEF	char		*yed_decode_pool;	/* The subscript buffers */
 
 STATICFNDCL	inline int		yed_set(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
 						const ydb_buffer_t *value);
+STATICFNDCL	inline void		yed_decode_free(void);
 STATICFNDCL	inline boolean_t	yed_is_array_like(json_t *jansson_object);
 STATICFNDCL	int			yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
 						json_t *jansson_object);
@@ -110,24 +116,21 @@ int ydb_decode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 int yed_decode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray, const char *format,
 			const ydb_string_t *value, boolean_t m_command)
 {
-	ydb_buffer_t		cur_subsarray[YDB_MAX_SUBS] = {0};
-	boolean_t		error_encountered;
-	json_t			*jansson_object = NULL;
-	json_error_t		jansson_error;
-	int			decode_svn_index, i, key_size, status;
-	char			*curpool = NULL;
-	libyottadb_routines	save_active_rtn = LYDB_RTN_NONE;
+	ydb_buffer_t	cur_subsarray[YDB_MAX_SUBS] = {0};
+	boolean_t	error_encountered;
+	json_error_t	jansson_error;
+	int		decode_svn_index, i, key_size, status;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
-	YED_INIT(LYDB_RTN_DECODE, m_command, save_active_rtn);	/* Note: macro could return in case of errors */
+	YED_INIT(LYDB_RTN_DECODE, m_command);	/* Note: macro could return in case of errors */
+	assert((NULL == yed_decode_tree) && (NULL == yed_decode_pool));	/* No decode can start while another runs */
 	ESTABLISH_NORET(ydb_simpleapi_ch, error_encountered);
 	if (error_encountered)
 	{
-		system_free(curpool);
-		yed_object_decref(jansson_object);
+		yed_decode_free();
 		REVERT;
-		YED_DONE(m_command, save_active_rtn);
+		YED_DONE(m_command);
 		return ((ERR_TPRETRY == SIGNAL) ? YDB_TP_RESTART : -(TREF(ydb_error_code)));
 	}
 	/* Check if an outofband action that might care about has popped up */
@@ -157,8 +160,8 @@ int yed_decode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 	}
 	if (!yed_dl_complete)
 		yed_dl_load((char *)LYDBRTNNAME(LYDB_RTN_DECODE));
-	jansson_object = yed_load_json(value->address, value->length, 0, &jansson_error);
-	if (NULL == jansson_object)
+	yed_decode_tree = yed_load_json(value->address, value->length, 0, &jansson_error);
+	if (NULL == yed_decode_tree)
 		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_JANSSONINVALIDJSON, 4,
 			LEN_AND_STR(jansson_error.text), LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_DECODE)));
 	if (LYDB_VARREF_GLOBAL == decode_type)
@@ -168,11 +171,11 @@ int yed_decode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 			key_size = MAX_KEY_SZ;
 	else
 		key_size = YDB_MAX_STR;
-	curpool = system_malloc(YDB_MAX_SUBS * key_size);
+	yed_decode_pool = system_malloc(YDB_MAX_SUBS * key_size);
 	for (i = 0; YDB_MAX_SUBS > i; i++)
 	{
 		cur_subsarray[i].len_alloc = key_size;
-		cur_subsarray[i].buf_addr = &curpool[key_size * i];
+		cur_subsarray[i].buf_addr = &yed_decode_pool[key_size * i];
 		if (i < subs_used)
 		{
 			cur_subsarray[i].len_used = subsarray[i].len_used;
@@ -180,16 +183,41 @@ int yed_decode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 		}
 	}
 	/* Jansson only allows an object or an array as the enclosing data type by default */
-	if (JSON_ARRAY == jansson_object->type)	/* array */
-		status = yed_decode_array(varname, subs_used, cur_subsarray, jansson_object);
+	if (JSON_ARRAY == yed_decode_tree->type)	/* array */
+		status = yed_decode_array(varname, subs_used, cur_subsarray, yed_decode_tree);
 	else	/* object */
-		status = yed_decode_object(varname, subs_used, cur_subsarray, jansson_object);
-	system_free(curpool);
-	yed_object_decref(jansson_object);
+		status = yed_decode_object(varname, subs_used, cur_subsarray, yed_decode_tree);
+	yed_decode_free();
 	REVERT;
 	assert(ENCODE_DECODE_IS_CALLER);	/* The last SimpleAPI call made ydb_decode_s() active again */
-	YED_DONE(m_command, save_active_rtn);
+	YED_DONE(m_command);
 	return status;
+}
+
+/* Frees what yed_decode_json() allocated */
+STATICFNDEF inline void yed_decode_free(void)
+{
+	system_free(yed_decode_pool);
+	yed_decode_pool = NULL;
+	yed_object_decref(yed_decode_tree);
+	yed_decode_tree = NULL;
+}
+
+/* A ZGOTO out of a trigger that ZYDECODE fired can skip the rest of yed_decode_json() and op_zydecode() (see
+ * END_ZYDECODE_IF_ABANDONED in zyencode_zydecode_def.h), so free what they allocated, and do what YED_DONE does for an M command.
+ * This is a function, and not part of that macro, as only code in this file can free what yed_decode_json() allocated.
+ */
+void yed_done_after_zgoto(void)
+{
+	int	i;
+	DCL_THREADGBL_ACCESS;
+
+	SETUP_THREADGBL_ACCESS;
+	yed_decode_free();
+	for (i = 0; YDB_MAX_SUBS > i; i++)	/* The subscripts of op_zydecode() */
+		if (NULL != zydecode_subs[i].buf_addr)
+			YDB_FREE_BUFFER(&zydecode_subs[i]);
+	YED_DONE(TRUE);
 }
 
 /*

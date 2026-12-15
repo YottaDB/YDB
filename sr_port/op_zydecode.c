@@ -50,6 +50,7 @@ GBLREF int			zydecode_args;
 GBLREF zydecode_glvn_ptr	dglvnp;
 GBLREF mv_stent			*mv_chain;
 GBLREF ydb_string_t		zydecode_json;
+GBLREF ydb_buffer_t		zydecode_subs[];
 GBLREF bool			undef_inhibit;
 GBLREF volatile int4		outofband;
 #ifdef DEBUG
@@ -73,7 +74,7 @@ void op_zydecode(void)
 				*ptr, *ptr2, *ptr_top, *end_buff;
 	char			*format = "JSON", *tjson, error_str[YDB_MAX_ERRORMSG];
 	bool			undef_inhibit_save = false;
-	ydb_buffer_t		variable, subscripts[YDB_MAX_SUBS];
+	ydb_buffer_t		variable, *subscripts = zydecode_subs;	/* see END_ZYDECODE_IF_ABANDONED */
 #	ifdef DEBUG
 	lv_val			*orig_active_lv;
 #	endif
@@ -213,6 +214,7 @@ void op_zydecode(void)
 			zydecode_json.length = 0;
 			for (int i = 0; i < cnt; i++)
 				YDB_FREE_BUFFER(&subscripts[i]);
+			GO_ON_IF_ZGOTO_ABANDONED_ZYDECODE;	/* after a ZGOTO out of a trigger that ZYDECODE fired */
 			gvname_env_restore(gblp1);	/* naked indicator is restored into gv_currkey */
 			if (outofband)
 				async_action(FALSE);
@@ -580,6 +582,7 @@ void op_zydecode(void)
 			zydecode_json.length = 0;
 			for (int i = 0; i < cnt; i++)
 				YDB_FREE_BUFFER(&subscripts[i]);
+			GO_ON_IF_ZGOTO_ABANDONED_ZYDECODE;	/* after a ZGOTO out of a trigger that ZYDECODE fired */
 			gvname_env_restore(gblp1);	/* store destination as naked indicator in gv_currkey */
 			if (outofband)
 				async_action(FALSE);

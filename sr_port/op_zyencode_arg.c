@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2025 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2025-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -51,6 +51,10 @@
 
 GBLREF int			zyencode_args;
 GBLREF int			zydecode_args;
+GBLREF int4			gtm_trigger_depth;
+GBLREF int4			zyencode_zydecode_trigger_depth;
+GBLREF stack_frame		*zyencode_zydecode_fp;
+GBLREF stack_frame		*frame_pointer;
 GBLREF zyencode_glvn_ptr	eglvnp;
 GBLREF gd_region		*gv_cur_region;
 GBLREF gv_key			*gv_currkey;
@@ -78,8 +82,17 @@ void op_zyencode_arg(int e_opr_type, lv_val *lvp)
 		eglvnp->gblp[IND2]->s_gv_currkey = NULL;	/* needed for GVKEY_INIT macro */
 		GVKEY_INIT(eglvnp->gblp[IND2]->s_gv_currkey, maxkeysz);
 	}
-	if (zydecode_args || (zyencode_args & e_opr_type))
+	/* ZYENCODE cannot start while ZYDECODE or another ZYENCODE runs, for example in a trigger that one fires, which
+	 * runs at a greater trigger depth than the command that fires it
+	 */
+	if (zydecode_args || (zyencode_args & e_opr_type)
+			|| (zyencode_args && (gtm_trigger_depth > zyencode_zydecode_trigger_depth)))
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(3) ERR_ZYENCODEINCOMPL, 0, ERR_BADZYENZYDENEST);
+	if (!zyencode_args)	/* The first argument of the command, so note its trigger depth and frame */
+	{
+		zyencode_zydecode_trigger_depth = gtm_trigger_depth;
+		zyencode_zydecode_fp = frame_pointer;
+	}
 	zyencode_args |= e_opr_type;
 	switch(e_opr_type)
 	{

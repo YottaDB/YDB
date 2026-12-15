@@ -3,7 +3,7 @@
  * Copyright (c) 2011-2022 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2017-2024 YottaDB LLC and/or its subsidiaries. *
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries. *
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -29,6 +29,7 @@
 #include "getzposition.h"
 #include "tp_frame.h"
 #include "error_trap.h"
+#include "zyencode_zydecode_def.h"
 #ifdef GTM_TRIGGER
 #include "gtm_trigger_trc.h"
 #endif
@@ -150,6 +151,7 @@ void op_zg1(int4 level)
 		 * MUM_TSTART incurs. Also, if we unwound to a call-in base frame, we need to return to ydb_ci[p]().
 		 */
 		mumps_status = SUCCESS;			/* ZGOTO 0 is causes return code to be 0 for call-in */
+		END_ZYDECODE_IF_ABANDONED;
 		MUM_TSTART;
 	}
 #	endif

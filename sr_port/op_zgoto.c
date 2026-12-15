@@ -30,6 +30,7 @@
 #include "gtm_unlink_all.h"
 #include "gtm_trigger_trc.h"
 #include "dm_setup.h"
+#include "zyencode_zydecode_def.h"
 
 GBLREF	stack_frame	*frame_pointer;
 GBLREF	boolean_t	goframes_unwound_trigger;
@@ -202,6 +203,7 @@ void op_zgoto(mval *rtn_name, mval *lbl_name, int offset, int level)
 		 * C stack before invoking the return frame. Otherwise we can just return and avoid the overhead that
 		 * MUM_TSTART incurs.
 		 */
+		END_ZYDECODE_IF_ABANDONED;
 		MUM_TSTART;
 	}
 }

@@ -106,17 +106,16 @@ int	ydb_encode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray, const char *format,
 			ydb_string_t *ret_value, boolean_t m_command)
 {
-	ydb_buffer_t		next_subsarray[YDB_MAX_SUBS] = {0};
-	boolean_t		error_encountered;
-	unsigned int		data_value;
-	int			encode_svn_index, status = YDB_OK, next_subs_used, i;
-	json_t			*jansson_object = NULL;
-	char			*nextpool = NULL;
-	libyottadb_routines	save_active_rtn = LYDB_RTN_NONE;
+	ydb_buffer_t	next_subsarray[YDB_MAX_SUBS] = {0};
+	boolean_t	error_encountered;
+	unsigned int	data_value;
+	int		encode_svn_index, status = YDB_OK, next_subs_used, i;
+	json_t		*jansson_object = NULL;
+	char		*nextpool = NULL;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
-	YED_INIT(LYDB_RTN_ENCODE, m_command, save_active_rtn);	/* Note: macro could return in case of errors */
+	YED_INIT(LYDB_RTN_ENCODE, m_command);	/* Note: macro could return in case of errors */
 	assert(!yed_encode_running);	/* yed_encode_json() sets it to TRUE, and should never be nested */
 	ESTABLISH_NORET(ydb_simpleapi_ch, error_encountered);
 	if (error_encountered)
@@ -127,7 +126,7 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 		yed_object_decref(jansson_object);
 		yed_encode_running = FALSE;
 		REVERT;
-		YED_DONE(m_command, save_active_rtn);
+		YED_DONE(m_command);
 		return ((ERR_TPRETRY == SIGNAL) ? YDB_TP_RESTART : -(TREF(ydb_error_code)));
 	}
 	/* Check if an outofband action that might care about has popped up */
@@ -156,7 +155,7 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 		yed_encode_running = FALSE;
 		REVERT;
 		assert(ENCODE_DECODE_IS_CALLER);	/* The last SimpleAPI call made ydb_encode_s() active again */
-		YED_DONE(m_command, save_active_rtn);
+		YED_DONE(m_command);
 		return status;
 	}
 	if (YDB_DATA_UNDEF == data_value)	/* no subtree */
@@ -235,7 +234,7 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 				break;
 		}
 		assert(ENCODE_DECODE_IS_CALLER);	/* The last SimpleAPI call made ydb_encode_s() active again */
-		YED_DONE(m_command, save_active_rtn);
+		YED_DONE(m_command);
 		return status;
 	}
 	/* Jansson will return a buffer, which we will later have to free. Jansson writes every real in it with the same
@@ -258,7 +257,7 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 	yed_encode_running = FALSE;
 	REVERT;
 	assert(ENCODE_DECODE_IS_CALLER);	/* The last SimpleAPI call made ydb_encode_s() active again */
-	YED_DONE(m_command, save_active_rtn);
+	YED_DONE(m_command);
 	return status;
 }
 

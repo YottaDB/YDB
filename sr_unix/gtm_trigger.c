@@ -696,7 +696,7 @@ int gtm_trigger(gv_trigger_t *trigdsc, gtm_trigger_parms *trigprm)
 							&& ((&gvcst_put_ch == ctxt->ch) || (&gvcst_kill_ch == ctxt->ch)
 								|| (&gvcst_spr_kill_ch == ctxt->ch)))))
 			|| ((0 < gtm_trigger_depth)
-				&& (((&mdb_condition_handler == ctxt->ch)
+				&& (((&mdb_condition_handler == ctxt->ch) || (&ydb_simpleapi_ch == ctxt->ch)
 					|| (((&mdb_condition_handler == (ctxt - 1)->ch) || (&ydb_simpleapi_ch == (ctxt - 1)->ch))
 						&& ((&gvcst_put_ch == ctxt->ch) || (&gvcst_kill_ch == ctxt->ch)
 							|| (&gvcst_spr_kill_ch == ctxt->ch)))))));

@@ -98,6 +98,7 @@
 #include "caller_id.h"
 #include "bool_zysqlnull.h"
 #include "lckclr.h"
+#include "zyencode_zydecode_def.h"
 #include "std_dev_outbndset.h"
 #include "wbox_test_init.h"
 
@@ -140,8 +141,6 @@ GBLREF	stack_frame		*lks_this_cmd_fp;	/* Frame of the LOCK command in progress *
 GBLREF	unsigned short		lks_this_cmd;		/* Locks in the current command */
 GBLREF	int			zydecode_args;
 GBLREF	int			zyencode_args;
-GBLREF	ydb_string_t		zydecode_json;
-GBLREF	ydb_string_t		zyencode_json;
 #ifdef DEBUG
 GBLREF	boolean_t		donot_INVOKE_MUMTSTART;
 GBLREF	boolean_t		yed_encode_running;
@@ -149,6 +148,7 @@ GBLREF	boolean_t		yed_encode_running;
 #ifdef GTM_TRIGGER
 GBLREF	int			tprestart_state;	/* When triggers restart, multiple states possible - see tp_restart.h */
 GBLREF	int4			gtm_trigger_depth;
+GBLREF	int4			zyencode_zydecode_trigger_depth;
 #endif
 GBLREF	jnl_gbls_t		jgbl;
 
@@ -327,22 +327,14 @@ CONDITION_HANDLER(mdb_condition_handler)
 	 * easy to establish a condition handler there. Easy solution is following one line code.
 	 */
 	NULLIFY_MERGE_ZWRITE_CONTEXT;
-	/* op_zydecode() and op_zyencode() clear these, but errors can happen in deeper non-SimpleAPI calls
-	 * that can can't be cleared normally, so we clear them here, and free the buffer if necessary.
+	/* op_zydecode() and op_zyencode() reset the state of the command as it finishes, but errors can happen in deeper
+	 * non-SimpleAPI calls that can't reset it normally, so we reset it here. But ZYDECODE or ZYENCODE goes on after an
+	 * error in a trigger that it fires, or in M code that runs in such a trigger, if the trigger handles the error, so
+	 * leave the state alone for an error at a greater trigger depth than the command's. An error that the trigger does not
+	 * handle comes back here at the command's trigger depth.
 	 */
-	zydecode_args = zyencode_args = 0;
-	system_free(zydecode_json.address);	/* Created by op_zydecode() */
-	zydecode_json.address = NULL;	/* Need to set NULL because this handler can be called deep in the stack,
-					 * and there is no other way to ensure no double free() can happen,
-					 * other than always setting it NULL after it is free()'d.
-					 */
-	zydecode_json.length = 0;
-	system_free(zyencode_json.address);	/* Created by Jansson in ydb_encode_s() */
-	zyencode_json.address = NULL;	/* Need to set NULL because this handler can be called deep in the stack,
-					 * and there is no other way to ensure no double free() can happen,
-					 * other than always setting it NULL after it is free()'d.
-					 */
-	zyencode_json.length = 0;
+	if (!(zydecode_args || zyencode_args) || (gtm_trigger_depth <= zyencode_zydecode_trigger_depth))
+		RESET_ZYENCODE_ZYDECODE_STATE;
 	/* If a function like "dm_read" is erroring out after having done a "iott_setterm", but before doing the "iott_resetterm"
 	 * do that cleanup here. There are a few exceptions. The only one currently is a job interrupt in which case
 	 * it is possible we are in direct mode read or a READ command that was interrupted by the job interrupt. In that

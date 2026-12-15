@@ -434,6 +434,11 @@ GBLDEF	int			zyencode_args;
 GBLDEF	zyencode_glvn_ptr	eglvnp;
 GBLDEF	ydb_string_t		zydecode_json;
 GBLDEF	ydb_string_t		zyencode_json;
+GBLDEF	ydb_buffer_t		zydecode_subs[YDB_MAX_SUBS];		/* subscripts that the running ZYDECODE allocated */
+GBLDEF	int4			zyencode_zydecode_trigger_depth;	/* gtm_trigger_depth of the running ZYENCODE or ZYDECODE */
+GBLDEF	stack_frame		*zyencode_zydecode_fp;			/* frame_pointer of the running ZYENCODE or ZYDECODE */
+GBLDEF	boolean_t		zgoto_abandoned_zydecode;		/* a ZGOTO out of a trigger that ZYDECODE fired stops it */
+GBLDEF	libyottadb_routines	yed_save_active_rtn;			/* the routine active when ZYDECODE or ZYENCODE began */
 GBLDEF	boolean_t		ztrap_new;
 GBLDEF	int4			wtfini_in_prog;
 #ifdef DEBUG

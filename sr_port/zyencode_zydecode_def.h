@@ -15,6 +15,7 @@
 #include "cdb_sc.h"
 #include "t_retry.h"
 #include "tp_restart.h"
+#include "libyottadb.h"
 
 #define ARG1_LCL 1
 #define ARG1_GBL 2
@@ -26,6 +27,113 @@
 #define ARG1_IS_GBL(arg) (arg & ARG1_GBL)
 #define ARG2_IS_LCL(arg) (arg & ARG2_LCL)
 #define ARG2_IS_GBL(arg) (arg & ARG2_GBL)
+
+/* Reset the state of a running ZYDECODE or ZYENCODE: the argument types that op_zydecode_arg() and op_zyencode_arg() saved, the
+ * JSON buffers, and zgoto_abandoned_zydecode. op_zydecode() and op_zyencode() reset them as the command finishes, and
+ * mdb_condition_handler(), goframes(), and op_zydecode() after a ZGOTO use this macro when the command does not finish. A buffer
+ * pointer is set to NULL after the buffer is freed, as there is no other way to ensure no double free() can happen. system_free()
+ * defers interrupts even for NULL, so skip it then.
+ */
+#define RESET_ZYENCODE_ZYDECODE_STATE												\
+MBSTART {															\
+	GBLREF	int		zydecode_args, zyencode_args;									\
+	GBLREF	ydb_string_t	zydecode_json, zyencode_json;									\
+	GBLREF	boolean_t	zgoto_abandoned_zydecode;									\
+																\
+	zydecode_args = zyencode_args = 0;											\
+	zgoto_abandoned_zydecode = FALSE;											\
+	if (NULL != zydecode_json.address)											\
+	{															\
+		system_free(zydecode_json.address);	/* Created by op_zydecode() */						\
+		zydecode_json.address = NULL;											\
+	}															\
+	zydecode_json.length = 0;												\
+	if (NULL != zyencode_json.address)											\
+	{															\
+		system_free(zyencode_json.address);	/* Created by Jansson in yed_encode_json() */				\
+		zyencode_json.address = NULL;											\
+	}															\
+	zyencode_json.length = 0;												\
+} MBEND
+
+/* A ZGOTO out of a trigger that a ZYDECODE or ZYENCODE fired, from the trigger code or from a $ZINTERRUPT that runs there, abandons
+ * the command if the ZGOTO goes on in the frame of the command or an older one (frames have lower addresses the newer they are). No
+ * error reaches mdb_condition_handler() to reset the state of the command then, so goframes() invokes this macro with CONT_FP the
+ * frame that execution goes on in. When ydb_simpleapi_ch() is the current condition handler, as it is when ZYDECODE's ydb_set_s()
+ * fired the trigger, except for a spanning node (below), MUM_TSTART returns control to that call, and ZYDECODE stops (see
+ * END_ZYDECODE_IF_ABANDONED). Otherwise MUM_TSTART goes straight to the M code, so reset the state here. For ZYDECODE, that is so
+ * when the ZGOTO goes below a trigger in which ZYDECODE runs, from one that ZYDECODE fired, and when ZYDECODE's ydb_set_s() sets a
+ * spanning node outside a transaction, as gvcst_put() then establishes gvcst_put_ch() ahead of ydb_simpleapi_ch() before it fires
+ * the trigger. goframes() also unwinds the frames of a trigger for an error that the trigger does not handle. For a spanning node,
+ * this macro then resets the state early, but the error still goes back to ZYDECODE, through gvcst_put_ch() and ydb_simpleapi_ch(),
+ * and ZYDECODE then reports it.
+ */
+#define ABANDON_ZYENCODE_ZYDECODE_UNLESS_RESUMED(CONT_FP)									\
+MBSTART {															\
+	GBLREF	int		zydecode_args, zyencode_args;									\
+	GBLREF	stack_frame	*zyencode_zydecode_fp;										\
+																\
+	if ((zydecode_args || zyencode_args) && ((CONT_FP) >= zyencode_zydecode_fp) && (&ydb_simpleapi_ch != ctxt->ch))		\
+		RESET_ZYENCODE_ZYDECODE_STATE;											\
+} MBEND
+
+/* op_zg1() and op_zgoto() invoke this macro before their MUM_TSTART, after a ZGOTO that unwound a trigger or went to a call-in base
+ * frame. The ZGOTO abandons ZYDECODE if yed_decode_json() is running for it and the ZGOTO goes on in the frame of ZYDECODE or an
+ * older one. Only ZYDECODE fires triggers while yed_m_command is TRUE, as ZYENCODE sets its target after yed_encode_json() returns.
+ *
+ * If ydb_simpleapi_ch() is the current condition handler, MUM_TSTART returns control to ZYDECODE's ydb_set_s(), with
+ * ERR_REPEATERROR. Set zgoto_abandoned_zydecode then: for ydb_simpleapi_ch() to have ydb_set_s() return ERR_REPEATERROR, which ends
+ * the decode, but to leave $ZSTATUS and $ECODE alone, as the ZGOTO is no error, and for GO_ON_IF_ZGOTO_ABANDONED_ZYDECODE to go on
+ * where the ZGOTO says, as MUM_TSTART does after a ZGOTO out of a trigger that SET or MERGE fired. An error that the trigger does
+ * not handle also unwinds its frames with goframes(), but ydb_set_s() returns that error to ZYDECODE, so only a ZGOTO sets
+ * zgoto_abandoned_zydecode.
+ *
+ * Otherwise MUM_TSTART goes straight to the M code (see ABANDON_ZYENCODE_ZYDECODE_UNLESS_RESUMED), past the rest of
+ * yed_decode_json() and op_zydecode(), whose frames are on the C stack until then. So yed_done_after_zgoto() frees what they
+ * allocated, and makes the routine that YED_INIT found active again, as they would have. goframes() cannot do this, as it also
+ * unwinds a trigger for an error, after which they go on and free it all themselves.
+ */
+void	yed_done_after_zgoto(void);	/* in ydb_decode_s.c */
+
+#define END_ZYDECODE_IF_ABANDONED												\
+MBSTART {															\
+	GBLREF	boolean_t	yed_m_command, zgoto_abandoned_zydecode;							\
+	GBLREF	stack_frame	*zyencode_zydecode_fp;										\
+	GBLREF	uint4		dollar_tlevel;											\
+																\
+	if (yed_m_command && (frame_pointer >= zyencode_zydecode_fp))								\
+	{															\
+		if (&ydb_simpleapi_ch == ctxt->ch)										\
+		{														\
+			zgoto_abandoned_zydecode = TRUE;									\
+			/* A TROLLBACK or TCOMMIT in the trigger, or the ZGOTO, can lower $TLEVEL but not raise it, so give	\
+			 * the UNWIND in ydb_simpleapi_ch() the new $TLEVEL							\
+			 */													\
+			assert(ctxt->dollar_tlevel >= dollar_tlevel);								\
+			DEBUG_ONLY(ctxt->dollar_tlevel = dollar_tlevel;)							\
+		} else														\
+			yed_done_after_zgoto();											\
+	}															\
+} MBEND
+
+/* After END_ZYDECODE_IF_ABANDONED sets zgoto_abandoned_zydecode, ydb_set_s() returns ERR_REPEATERROR, which ends the decode, and
+ * op_zydecode() invokes this macro once it has freed the JSON and the subscripts, to reset the state and go on where the ZGOTO
+ * says: MUM_TSTART resumes frame_pointer, the frame that the ZGOTO went on in. It does so before it restores its target as the
+ * naked reference, which a ZGOTO out of a trigger that SET fired leaves as the node that the SET updated. As after a ZGOTO out of a
+ * trigger that MERGE fired, the command leaves the mv_stents that it pushed, which the ZGOTO unwound, or which the frame that it
+ * went on in unwinds when it ends.
+ */
+#define GO_ON_IF_ZGOTO_ABANDONED_ZYDECODE											\
+MBSTART {															\
+	GBLREF	boolean_t	zgoto_abandoned_zydecode;									\
+	GBLREF	stack_frame	*frame_pointer;	/* for MUM_TSTART */								\
+																\
+	if (zgoto_abandoned_zydecode)												\
+	{															\
+		RESET_ZYENCODE_ZYDECODE_STATE;											\
+		MUM_TSTART;													\
+	}															\
+} MBEND
 
 /* Construct stacked error objects out of nested errors returned from yed_decode_json() and yed_encode_json(),
  * called by the runtime commands, ZYENCODE or ZYDECODE.
