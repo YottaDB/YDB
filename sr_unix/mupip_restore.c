@@ -102,6 +102,7 @@ error_def(ERR_RESTORESUCCESS);
 
 STATICFNDCL	void	exec_read(BFILE *bf, char *buf, int nbytes);
 STATICFNDCL	void	tcp_read(BFILE *bf, char *buf, int nbytes);
+STATICFNDCL	void	tcp_drain(BFILE *bf, int4 timeout);
 
 #define COMMON_READ(S, BUFF, LEN, INBUF)		\
 {							\
@@ -733,6 +734,7 @@ void mupip_restore(void)
 					WAITPID(pipe_child, (int *)&status, 0, waitpid_res);
 				break;
 			case backup_to_tcp:
+				tcp_drain(in, timeout);
 				break;
 		}
 	}
@@ -830,6 +832,48 @@ STATICFNDEF void tcp_read(BFILE *bf, char *buf, int nbytes)
 			} else
 				eintr_handling_check();
 		}
+	}
+	return;
+}
+
+/* MUPIP BACKUP to TCP follows the end marker with zeros up to a DISK_BLOCK_SIZE boundary, and then closes the connection.
+ * Read and discard data until that close, so that this process does not close the socket while data it has not read is
+ * queued on the socket. Closing a TCP socket with unread data resets the connection, and a MUPIP BACKUP that is still
+ * sending then fails with ECONNRESET. Stop waiting after "timeout" seconds without data, after an error, or after more
+ * data than the padding can be.
+ */
+STATICFNDEF void tcp_drain(BFILE *bf, int4 timeout)
+{
+	char		discard[DISK_BLOCK_SIZE];
+	int		status, total, poll_timeout;
+	nfds_t		poll_nfds;
+	struct pollfd	poll_fdlist[1];
+
+	poll_timeout = (int)MIN(timeout, MAXPOSINT4 / MILLISECS_IN_SEC) * MILLISECS_IN_SEC;
+	/* MUPIP BACKUP to TCP pads the stream with zeros up to a multiple of its block size, which is DISK_BLOCK_SIZE for TCP
+	 * (see "blksiz" in mubinccpy.c), so the padding is always less than DISK_BLOCK_SIZE bytes. More data than that does not
+	 * come from MUPIP BACKUP, so stop reading then.
+	 */
+	for (total = 0; DISK_BLOCK_SIZE >= total; )
+	{
+		poll_fdlist[0].fd = bf->fd;
+		poll_fdlist[0].events = POLLIN;
+		poll_nfds = 1;
+		status = poll(&poll_fdlist[0], poll_nfds, poll_timeout);
+		HANDLE_EINTR_OUTSIDE_SYSTEM_CALL;
+		if (0 > status)
+		{
+			if (EINTR != errno)
+				break;		/* any other error means the socket is unusable, so stop */
+			eintr_handling_check();
+			continue;
+		}
+		if (0 == status)
+			break;		/* no data and no close within "timeout" seconds */
+		RECV(bf->fd, discard, SIZEOF(discard), 0, status);
+		if (0 >= status)
+			break;		/* MUPIP BACKUP closed the connection, or an error */
+		total += status;
 	}
 	return;
 }
