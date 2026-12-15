@@ -40,6 +40,11 @@
 #include "min_max.h"
 #include "gvcst_expand_key.h"
 #include "gvt_inline.h"
+#include "wbox_test_init.h"
+
+#ifdef DEBUG
+STATICDEF boolean_t	wbox_child_zero_done;	/* WBTEST_SEARCH_CHILD_ZERO fires only once per process */
+#endif
 
 GBLREF	boolean_t		mu_reorg_process;
 GBLREF	char			gvcst_search_clue;
@@ -82,6 +87,7 @@ enum cdb_sc 	gvcst_search(gv_key *pKey,		/* Key to search for */
 	register srch_hist	*pTargHist;
 	int			tmp_cmpc;
 	block_id		nBlkId;
+	DEBUG_ONLY(block_id	wbox_read_blk;)
 	cache_rec_ptr_t		cr;
 	int			cycle;
 	unsigned short		n0, nKeyLen;
@@ -528,6 +534,20 @@ enum cdb_sc 	gvcst_search(gv_key *pKey,		/* Key to search for */
 			return cdb_sc_rmisalign;
 		}
 		READ_BLK_ID(long_blk_id, &nBlkId, pRec + n0 - SIZEOF_BLK_ID(long_blk_id));
+#		ifdef DEBUG
+		wbox_read_blk = nBlkId;
+		if (WBTEST_ENABLED(WBTEST_SEARCH_CHILD_ZERO) && (1 == nLevl) && (pTarg != cs_addrs->dir_tree)
+			&& !wbox_child_zero_done)
+		{
+			wbox_child_zero_done = TRUE;
+			nBlkId = 0;
+		}
+#		endif
+		if (IS_INVALID_CHILD_BLK(nBlkId))
+		{
+			assert(CDB_STAGNATE > t_tries);
+			return cdb_sc_blknumerr;
+		}
 		if (is_mm)
 		{
 			PUT_BLK_ID(&chain2.id, nBlkId);
@@ -546,7 +566,8 @@ enum cdb_sc 	gvcst_search(gv_key *pKey,		/* Key to search for */
 			pNonStar = pCurr;
 		pCurr--;
 		pCurr->tn = cs_addrs->ti->curr_tn;
-		if (NULL == (pBlkBase = t_qread(nBlkId, (sm_int_ptr_t)&pCurr->cycle, &pCurr->cr)))
+		if (NULL == (pBlkBase = t_qread(DEBUG_ONLY(wbox_read_blk) PRO_ONLY(nBlkId),
+								(sm_int_ptr_t)&pCurr->cycle, &pCurr->cr)))
 			return (enum cdb_sc)rdfail_detail;
 		/* Recalculating long_blk_id when a new block is read accounts for a DB with a mix of
 		 * V7 and V6 blocks which will be necessary for the V6->V7 upgrade

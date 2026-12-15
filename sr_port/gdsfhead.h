@@ -1522,6 +1522,13 @@ MBSTART {											\
 #define MAXTOTALBLKS_MAX	(MASTER_MAP_SIZE_MAX * 8 * BLKS_PER_LMAP)
 #define MAXTOTALBLKS(SGD)	(MASTER_MAP_SIZE(SGD) * 8 * BLKS_PER_LMAP)
 #define	IS_BITMAP_BLK(blk)	(ROUND_DOWN2(blk, BLKS_PER_LMAP) == blk)	/* TRUE if blk is a bitmap */
+/* TRUE if BLK, read from an index record, cannot be the child of that record. No index record points to a bitmap
+ * block, so a search that reads such a pointer has read an index block that another process was changing, and has to
+ * restart. Block 0 matters most : a history ends at the first block number of 0 in the history, so a child of 0 would
+ * end the history before "t_end" or "tp_hist" validate any of the history. TP placeholders for blocks created by the
+ * transaction (chain ids) are negative and so never match.
+ */
+#define	IS_INVALID_CHILD_BLK(BLK)	((0 <= (BLK)) && IS_BITMAP_BLK(BLK))
 /*	V4 - 8K fileheader (= 16 blocks) +   16K mastermap (=   32 blocks) + 1
  *	V5 - 8K fileheader (= 16 blocks) +   56K mastermap (=  112 blocks) + 1
  *	V6 - 8K fileheader (= 16 blocks) +  248K mastermap (=  496 blocks) + 1

@@ -3,6 +3,9 @@
  * Copyright (c) 2001-2024 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
+ * Copyright (c) 2026 YottaDB LLC and/or its subsidiaries.	*
+ * All rights reserved.						*
+ *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
  *	under a license.  If you do not know the terms of	*
@@ -24,6 +27,11 @@
 /* Include prototypes */
 #include "t_qread.h"
 #include "gvcst_protos.h"	/* for gvcst_search_blk,gvcst_rtsib prototype */
+#include "wbox_test_init.h"
+
+#ifdef DEBUG
+STATICDEF boolean_t	wbox_child_zero_done;	/* WBTEST_RTSIB_CHILD_ZERO fires only once per process */
+#endif
 
 /* construct a new array which is the path to the
    right sibling of the leaf of the old array
@@ -45,6 +53,7 @@ enum cdb_sc	gvcst_rtsib(srch_hist *full_hist, int level)
 	rec_hdr_ptr_t	rp;
 	enum cdb_sc	ret_val;
 	block_id	blk;
+	DEBUG_ONLY(block_id	wbox_read_blk;)
 	unsigned short	rec_size, temp_short;
 	sm_uc_ptr_t	buffer_address;
 	int4		blk_id_sz, cycle;
@@ -117,9 +126,22 @@ enum cdb_sc	gvcst_rtsib(srch_hist *full_hist, int level)
 			return cdb_sc_rmisalign;
 		}
 		READ_BLK_ID(long_blk_id, &blk, (sm_uc_ptr_t)rp + rec_size - SIZEOF_BLK_ID(long_blk_id));
+#		ifdef DEBUG
+		wbox_read_blk = blk;
+		if (WBTEST_ENABLED(WBTEST_RTSIB_CHILD_ZERO) && (gv_target != cs_addrs->dir_tree) && !wbox_child_zero_done)
+		{
+			wbox_child_zero_done = TRUE;
+			blk = 0;
+		}
+#		endif
+		if (IS_INVALID_CHILD_BLK(blk))
+		{
+			assert(CDB_STAGNATE > t_tries);
+			return cdb_sc_blknumerr;
+		}
 		new->tn = cs_addrs->ti->curr_tn;
 		new->cse = NULL;
-		if (NULL == (buffer_address = t_qread(blk, &new->cycle, &new->cr)))
+		if (NULL == (buffer_address = t_qread(DEBUG_ONLY(wbox_read_blk) PRO_ONLY(blk), &new->cycle, &new->cr)))
 			return((enum cdb_sc)rdfail_detail);
 		long_blk_id = IS_64_BLK_ID(buffer_address);
 		new->first_tp_srch_status = first_tp_srch_status;

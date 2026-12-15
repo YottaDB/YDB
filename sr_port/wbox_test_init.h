@@ -298,6 +298,16 @@ typedef enum {
 	WBTEST_FREEZE_KIP_SCAN_AFTER_KILL_ENDS,	/* 421 : MUPIP FREEZE, after it reads a non-zero kill_in_prog in the wait
 						 * in region_freeze(), waits until that KILL has ended (kill_in_prog is 0 and
 						 * no pid is left in kip_pid_array) before it scans kip_pid_array */
+	WBTEST_SEARCH_CHILD_ZERO,		/* 422 : The first "gvcst_search" of a process that reads a leaf block number
+						 * from a level 1 block reads that block number as 0, but gets the real leaf
+						 * block from "t_qread", as if the cache record of block 0 got reused for
+						 * that leaf */
+	WBTEST_RTSIB_CHILD_ZERO,		/* 423 : The first "gvcst_rtsib" of a process reads the first block number it reads
+						 * from an index block as 0, but gets the real block from "t_qread", as in
+						 * WBTEST_SEARCH_CHILD_ZERO */
+	WBTEST_LFTSIB_CHILD_ZERO,		/* 424 : The first "gvcst_lftsib" of a process reads the first block number it reads
+						 * from an index block as 0, but gets the real block from "t_qread", as in
+						 * WBTEST_SEARCH_CHILD_ZERO */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {
