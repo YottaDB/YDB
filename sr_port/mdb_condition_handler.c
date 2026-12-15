@@ -144,6 +144,7 @@ GBLREF	ydb_string_t		zydecode_json;
 GBLREF	ydb_string_t		zyencode_json;
 #ifdef DEBUG
 GBLREF	boolean_t		donot_INVOKE_MUMTSTART;
+GBLREF	boolean_t		yed_encode_running;
 #endif
 #ifdef GTM_TRIGGER
 GBLREF	int			tprestart_state;	/* When triggers restart, multiple states possible - see tp_restart.h */
@@ -274,6 +275,7 @@ CONDITION_HANDLER(mdb_condition_handler)
 	mv_stent		*mvst;
 
 	START_CH(FALSE);
+	assert(!yed_encode_running || process_exiting);	/* An error in yed_encode_json() goes to its ydb_simpleapi_ch() */
 	DBGEHND((stderr, "mdb_condition_handler: Entered with SIGNAL=%d frame_pointer=0x"lvaddr"\n", SIGNAL, frame_pointer));
 	if (NULL != gtm_err_dev)
 	{

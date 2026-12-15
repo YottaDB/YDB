@@ -180,7 +180,7 @@ void op_zydecode(void)
 			}
 			zydecode_json.length = json_size;
 			gvname_env_restore(gblp1);
-			name_buff[0] = '^';	/* make sure ydb_decode_s() knows it's a global */
+			name_buff[0] = '^';	/* make sure yed_decode_json() knows it's a global */
 			/* gv_target->gvname.var_name.len should never be bigger than YDB_MAX_IDENT, but we'll be extra safe */
 			len = (gv_target->gvname.var_name.len < YDB_MAX_IDENT) ? gv_target->gvname.var_name.len : YDB_MAX_IDENT;
 			end_buff = (unsigned char *)stpncpy((char *)&name_buff[1], gv_target->gvname.var_name.addr, len);
@@ -206,7 +206,7 @@ void op_zydecode(void)
 					;	/* skip to start of next subscript */
 			}
 			assert(ptr == ptr_top);
-			status = ydb_decode_s(&variable, cnt, subscripts, format, &zydecode_json);
+			status = yed_decode_json(&variable, cnt, subscripts, format, &zydecode_json, TRUE);
 			/* free() is not used because of realloc() use which gtm_malloc() does not support */
 			system_free(zydecode_json.address);
 			zydecode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
@@ -324,7 +324,7 @@ void op_zydecode(void)
 				}
 			}
 			zydecode_json.length = json_size;
-			status = ydb_decode_s(&variable, cnt_fmt, subscripts, format, &zydecode_json);
+			status = yed_decode_json(&variable, cnt_fmt, subscripts, format, &zydecode_json, TRUE);
 			/* free() is not used because of realloc() use which gtm_malloc() does not support */
 			system_free(zydecode_json.address);
 			zydecode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
@@ -460,7 +460,7 @@ void op_zydecode(void)
 				}
 			}
 			zydecode_json.length = json_size;
-			status = ydb_decode_s(&variable, cnt_fmt, subscripts, format, &zydecode_json);
+			status = yed_decode_json(&variable, cnt_fmt, subscripts, format, &zydecode_json, TRUE);
 			/* free() is not used because of realloc() use which gtm_malloc() does not support */
 			system_free(zydecode_json.address);
 			zydecode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
@@ -547,7 +547,7 @@ void op_zydecode(void)
 			}
 			zydecode_json.length = json_size;
 			gvname_env_restore(gblp1);
-			name_buff[0] = '^';	/* make sure ydb_decode_s() knows it's a global */
+			name_buff[0] = '^';	/* make sure yed_decode_json() knows it's a global */
 			/* gv_target->gvname.var_name.len should never be bigger than YDB_MAX_IDENT, but we'll be extra safe */
 			len = (gv_target->gvname.var_name.len < YDB_MAX_IDENT) ? gv_target->gvname.var_name.len : YDB_MAX_IDENT;
 			end_buff = (unsigned char *)stpncpy((char *)&name_buff[1], gv_target->gvname.var_name.addr, len);
@@ -573,7 +573,7 @@ void op_zydecode(void)
 					;	/* skip to start of next subscript */
 			}
 			assert(ptr == ptr_top);
-			status = ydb_decode_s(&variable, cnt, subscripts, format, &zydecode_json);
+			status = yed_decode_json(&variable, cnt, subscripts, format, &zydecode_json, TRUE);
 			/* free() is not used because of realloc() use which gtm_malloc() does not support */
 			system_free(zydecode_json.address);
 			zydecode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */

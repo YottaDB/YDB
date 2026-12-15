@@ -1,6 +1,6 @@
 /****************************************************************
  *								*
- * Copyright (c) 2017-2025 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -32,7 +32,6 @@
 #include "deferred_events_queue.h"
 
 GBLREF	volatile int4	outofband;
-GBLREF	boolean_t	yed_lydb_rtn;
 
 LITREF	mval		literal_zero;
 
@@ -65,16 +64,12 @@ int ydb_data_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *s
 		*ret_value = YDB_DATA_ERROR;	/* Initialize in case an error causes a premature return before we set a
 						 * meaningful value.
 						 */
-	if (!yed_lydb_rtn)	/* yed_lydb_rtn is TRUE if called by ydb_encode_s() */
-	{
-		VERIFY_NON_THREADED_API;	/* clears a global variable "caller_func_is_stapi" set by SimpleThreadAPI caller
-						 * so needs to be first invocation after SETUP_THREADGBL_ACCESS to avoid any error
-						 * scenarios from not resetting this global variable even though this function
-						 * returns.
-						 */
-		/* Verify entry conditions, make sure YDB CI environment is up etc. */
-		LIBYOTTADB_INIT(LYDB_RTN_DATA, (int));	/* Note: macro could "return" from this function in case of errors */
-	}
+	VERIFY_NON_THREADED_API;	/* clears a global variable "caller_func_is_stapi" set by SimpleThreadAPI caller
+					 * so needs to be first invocation after SETUP_THREADGBL_ACCESS to avoid any error
+					 * scenarios from not resetting this global variable even though this function returns.
+					 */
+	/* Verify entry conditions, make sure YDB CI environment is up etc. */
+	LIBYOTTADB_INIT(LYDB_RTN_DATA, (int));		/* Note: macro could return from this function in case of errors */
 	assert(0 == TREF(sapi_mstrs_for_gc_indx));	/* previously unused entries should have been cleared by that
 							 * corresponding ydb_*_s() call.
 							 */
@@ -148,8 +143,7 @@ int ydb_data_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *s
 	}
 	*ret_value = mval2i(&data_value);
 	assert(0 == TREF(sapi_mstrs_for_gc_indx));	/* the counter should have never become non-zero in this function */
-	if (!yed_lydb_rtn)	/* yed_lydb_rtn is TRUE if called by ydb_encode_s() */
-		LIBYOTTADB_DONE;
+	LIBYOTTADB_DONE;
 	REVERT;
 	return YDB_OK;
 }

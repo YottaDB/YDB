@@ -73,8 +73,58 @@ boolean_t	yed_is_canonical(ydb_buffer_t buff);
 boolean_t	yed_is_integer(ydb_buffer_t buff, long long *value);
 
 /* Defined in gbldefs.c */
-GBLREF	boolean_t	yed_lydb_rtn;
+GBLREF	boolean_t	yed_encode_running;	/* TRUE while yed_encode_json() runs (for op_gvquery() and op_fnquery()) */
+GBLREF	boolean_t	yed_m_command;		/* TRUE while yed_decode_json() or yed_encode_json() runs for an M command */
 GBLREF	boolean_t	yed_dl_complete;
+
+/* Makes ROUTINE the active routine again after ydb_decode_s() or ydb_encode_s() makes a SimpleAPI call, since that call ends
+ * with LIBYOTTADB_DONE (see ENCODE_DECODE_IS_CALLER)
+ */
+#define YED_ACTIVE_AGAIN(ROUTINE)								\
+MBSTART {											\
+	assert(LYDB_RTN_NONE == TREF(libyottadb_active_rtn));					\
+	TREF(libyottadb_active_rtn) = ROUTINE;							\
+} MBEND
+
+/* YED_INIT starts yed_decode_json() and yed_encode_json(), and YED_DONE ends them, the way their caller needs. When
+ * ydb_decode_s() or ydb_encode_s() calls them, M_COMMAND is FALSE, and the macros run LIBYOTTADB_INIT and
+ * LIBYOTTADB_DONE, as every SimpleAPI function does at its start and end. Those two functions have already run
+ * VERIFY_NON_THREADED_API, the other check that a SimpleAPI function starts with. When op_zydecode() or op_zyencode()
+ * calls them for ZYDECODE or ZYENCODE, M_COMMAND is TRUE. M code runs in the YottaDB engine's thread, in its own M
+ * frame, so the command needs neither the SIMPLEAPINOTALLOWED check, which keeps an application that uses the
+ * SimpleThreadAPI from calling SimpleAPI functions, nor a nested call-in frame. But the command cannot start while a
+ * SimpleAPI function is active, as in a trigger that ydb_set_s() fires, so YED_INIT issues SIMPLEAPINEST then, which
+ * op_zydecode() and op_zyencode() report as the cause of ZYDECODEINCOMPL or ZYENCODEINCOMPL. M code that ydb_ci_t() or
+ * ydb_cip_t() runs has LYDB_RTN_YDB_CI or LYDB_RTN_YDB_CIP active, which the command allows, and YED_DONE makes active
+ * again. Each return from yed_decode_json() and yed_encode_json() after YED_INIT must run YED_DONE first.
+ */
+#define YED_INIT(ROUTINE, M_COMMAND, SAVE_ACTIVE_RTN)										\
+MBSTART {															\
+	if (M_COMMAND)														\
+	{															\
+		SAVE_ACTIVE_RTN = TREF(libyottadb_active_rtn);									\
+		if ((LYDB_RTN_NONE != SAVE_ACTIVE_RTN) && (LYDB_RTN_YDB_CI != SAVE_ACTIVE_RTN)					\
+			&& (LYDB_RTN_YDB_CIP != SAVE_ACTIVE_RTN))								\
+		{														\
+			SETUP_GENERIC_ERROR_2PARMS(YDB_ERR_SIMPLEAPINEST, LYDBRTNNAME(SAVE_ACTIVE_RTN), LYDBRTNNAME(ROUTINE));	\
+			return YDB_ERR_SIMPLEAPINEST;										\
+		}														\
+		assert(!yed_m_command);												\
+		TREF(libyottadb_active_rtn) = ROUTINE;										\
+		yed_m_command = TRUE;												\
+	} else															\
+		LIBYOTTADB_INIT(ROUTINE, (int));										\
+} MBEND
+
+#define YED_DONE(M_COMMAND, SAVE_ACTIVE_RTN)											\
+MBSTART {															\
+	if (M_COMMAND)														\
+	{															\
+		yed_m_command = FALSE;												\
+		TREF(libyottadb_active_rtn) = SAVE_ACTIVE_RTN;									\
+	} else															\
+		LIBYOTTADB_DONE;												\
+} MBEND
 
 /* Jansson function pointers defined in ydb_decode_s.c that ydb_encode_s.c also uses */
 GBLREF	json_t	*(*yed_new_object)(void),
@@ -85,7 +135,7 @@ GBLREF	json_t	*(*yed_new_object)(void),
 		*(*yed_new_true)(void),
 		*(*yed_new_false)(void),
 		*(*yed_new_null)(void);
-GBLREF	char	*(*yed_encode_json)(const json_t *, size_t);
+GBLREF	char	*(*yed_dump_json)(const json_t *, size_t);
 GBLREF	int	(*yed_set_object)(json_t *, const char *, json_t *),
 		(*yed_set_array)(json_t *, json_t *);
 

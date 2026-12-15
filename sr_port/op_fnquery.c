@@ -37,8 +37,7 @@ GBLREF mv_stent		*mv_chain;
 GBLREF spdesc		stringpool;
 GBLREF symval		*curr_symval;
 GBLREF unsigned char	*msp, *stackwarn, *stacktop;
-GBLREF int		zyencode_args;
-GBLREF boolean_t	yed_lydb_rtn;
+GBLREF boolean_t	yed_encode_running;
 
 LITREF	mval		literal_null;
 
@@ -120,10 +119,11 @@ void op_fnquery_va(int sbscnt, mval *dst, va_list var)
 		lvt = NULL;
 	/* The M runtime command, ZYENCODE, runs in an executable frame, but it calls in to the SimpleAPI to do its work.
 	 * So when it calls this function, it needs to execute like it's in SimpleAPI mode, but the IS_SIMPLEAPI_MODE macro
-	 * returns false because the top stack frame isn't a call-in frame, as mentioned. zyencode_args is > 0 when the
-	 * ZYENCODE command is currently active.
+	 * returns false because the top stack frame isn't a call-in frame, as mentioned. yed_encode_running is TRUE while
+	 * yed_encode_json() runs, when no M code runs, unlike the rest of ZYENCODE, which fires any trigger on the global
+	 * that it stores the JSON string in.
 	 */
-	is_simpleapi_mode = IS_SIMPLEAPI_MODE || zyencode_args;
+	is_simpleapi_mode = IS_SIMPLEAPI_MODE || yed_encode_running;
 	if (NULL == lvt)
 	{
 		if (!is_simpleapi_mode)
@@ -156,11 +156,11 @@ void op_fnquery_va(int sbscnt, mval *dst, va_list var)
 			 * stripping it lets $QUERY(x(...,"")) return the first node at that level. With standard null
 			 * collation, a null subscript collates before every other subscript, so the last subscript is instead
 			 * looked up like any other subscript, which returns the node that follows x(...,""), never x(...,"")
-			 * itself. ydb_encode_s() (yed_lydb_rtn is TRUE) walks a tree from node to node, so it needs the node that
-			 * follows x(...,""), and the last subscript is looked up like any other subscript then too.
+			 * itself. ydb_encode_s() (yed_encode_running is TRUE) walks a tree from node to node, so it needs the node
+			 * that follows x(...,""), and the last subscript is looked up like any other subscript then too.
 			 */
 			else if ((nexti == sbscnt) && !is_sqlnull && (0 == arg1->str.len) && !TREF(local_collseq_stdnull)
-					&& !yed_lydb_rtn)
+					&& !yed_encode_running)
 			{	/* The last search argument is a null string. For this situation, there is the possibility
 				 * of a syntax collision if (1) the user had (for example) specified $Q(a(1,3,"") to get
 				 * the first a(1,3,x) node or (2) this is the "next" element that was legitimately returned

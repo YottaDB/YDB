@@ -14,6 +14,7 @@
 
 #include "cdb_sc.h"
 #include "t_retry.h"
+#include "tp_restart.h"
 
 #define ARG1_LCL 1
 #define ARG1_GBL 2
@@ -26,7 +27,7 @@
 #define ARG2_IS_LCL(arg) (arg & ARG2_LCL)
 #define ARG2_IS_GBL(arg) (arg & ARG2_GBL)
 
-/* Construct stacked error objects out of nested errors returned from SAPI functions, ydb_decode_s and ydb_encode_s(),
+/* Construct stacked error objects out of nested errors returned from yed_decode_json() and yed_encode_json(),
  * called by the runtime commands, ZYENCODE or ZYDECODE.
  *	STATUS is the status error code for the error being parsed and re-thrown
  *	ERRCODE is which *INCOMPL error begins the stacked error object
@@ -39,6 +40,7 @@
 	GBLREF	unsigned char	t_fail_hist[CDB_MAX_TRIES];									\
 	GBLREF	size_t		gtmMallocErrorSize;										\
 	GBLREF	unsigned char	*gtmMallocErrorCallerid;									\
+	GBLREF	int		tprestart_state;										\
 																\
 	/* YDB_MAX_ERRORMSG is not quite large enough for YDB_ERR_GVSUBOFLOW */							\
 	ydb_zstatus(zstatus, YDB_MAX_ERRORMSG + 160);										\
@@ -47,7 +49,16 @@
 	switch(STATUS)														\
 		{														\
 		case YDB_TP_RESTART:												\
-			t_retry(t_fail_hist[t_tries]);										\
+			/* Begin the restart, unless it began in a trigger that the command fired. Then t_retry() is done and	\
+			 * tp_restart() is under way: it stopped at the trigger's base frame and rethrew TPRETRY, and		\
+			 * gtm_trigger() unwound that frame and rethrew TPRETRY again, which the SimpleAPI call that fired the	\
+			 * trigger returned as YDB_TP_RESTART. That leaves tprestart_state not TPRESTART_STATE_NORMAL, so	\
+			 * signal TPRETRY again with INVOKE_RESTART, for mdb_condition_handler() to continue the restart.	\
+			 */													\
+			if (TPRESTART_STATE_NORMAL == tprestart_state)								\
+				t_retry(t_fail_hist[t_tries]);									\
+			else													\
+				INVOKE_RESTART;											\
 			break;													\
 		case YDB_ERR_GVSUBOFLOW:											\
 			/* NOTE: This might need to change if the ERR_GVSUBOFLOW format changes */				\
@@ -129,6 +140,23 @@
 				break;												\
 			*zs2 = *zs4 = '\0';	/* turn substring pointers in to C strings */					\
 			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(8) ERRCODE, 0, -STATUS, 4, LEN_AND_STR(zs1), LEN_AND_STR(zs3));	\
+			break;													\
+		case YDB_ERR_SIMPLEAPINEST:											\
+			/* NOTE: This might need to change if the ERR_SIMPLEAPINEST format changes */				\
+			/* we need to get at the dynamic data represented by !AZ to stack the errors correctly */		\
+			zs1 = strstr(zstatus, "nest call of ");									\
+			if (NULL == zs1)											\
+				break;												\
+			zs1 += 13;	/* move to end of substring */								\
+			zs2 = strstr(zs1, " with a call to ");									\
+			if (NULL == zs2)											\
+				break;												\
+			zs3 = zs2 + 16;	/* move to end of substring */								\
+			zs4 = strstr(zs3, " - nesting");									\
+			if (NULL == zs4)											\
+				break;												\
+			*zs2 = *zs4 = '\0';	/* turn substring pointers in to C strings */					\
+			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERRCODE, 0, -STATUS, 2, zs1, zs3);				\
 			break;													\
 		case YDB_ERR_JANSSONINVALIDJSON:										\
 		case YDB_ERR_JANSSONDLERROR:											\

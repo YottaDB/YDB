@@ -71,7 +71,7 @@ STATICFNDEF int zyencode_chunk_key_too_long(unsigned long length, int rec_size)
 	unsigned char	buff[MAX_NUM_SIZE];
 	mval		tmp_mval;
 
-	assert(0 < length);	/* ydb_encode_s() returns a JSON object, which is at least "{}" */
+	assert(0 < length);	/* yed_encode_json() returns a JSON object, which is at least "{}" */
 	key_end = gv_currkey->end;
 	tmp_mval.mvtype = MV_STR;
 	tmp_mval.str.addr = (char *)buff;
@@ -90,12 +90,12 @@ STATICFNDEF int zyencode_chunk_key_too_long(unsigned long length, int rec_size)
  * Return 0 if the records fit, or else the length of the record that does not fit: the number of chunks, or a 1-byte chunk
  * if the maximum record size is 0.
  */
-STATICFNDEF int zyencode_chunk_count_too_long(unsigned long length, int rec_size)
+STATICFNDEF inline int zyencode_chunk_count_too_long(unsigned long length, int rec_size)
 {
 	int		count_len;
 	unsigned char	buff[MAX_NUM_SIZE];
 
-	assert(0 < length);	/* ydb_encode_s() returns a JSON object, which is at least "{}" */
+	assert(0 < length);	/* yed_encode_json() returns a JSON object, which is at least "{}" */
 	if (0 == rec_size)
 		return 1;
 	count_len = SNPRINTF((char *)buff, MAX_NUM_SIZE, "%lu", (length + rec_size - 1) / rec_size);
@@ -197,7 +197,7 @@ void op_zyencode(void)
 			}
 			variable.buf_addr = (char *)gv_buff;
 			variable.len_alloc = YDB_MAX_IDENT + 1;	/* 1 for the ^ */
-			variable.buf_addr[0] = '^';	/* make sure ydb_encode_s() knows it's a global */
+			variable.buf_addr[0] = '^';	/* make sure yed_encode_json() knows it's a global */
 			/* gv_target->gvname.var_name.len should never be bigger than YDB_MAX_IDENT, but we'll be extra safe */
 			len = (gv_target->gvname.var_name.len < YDB_MAX_IDENT) ? gv_target->gvname.var_name.len : YDB_MAX_IDENT;
 			memcpy(&variable.buf_addr[1], gv_target->gvname.var_name.addr, len);
@@ -216,12 +216,12 @@ void op_zyencode(void)
 				YDB_MALLOC_BUFFER(&subscripts[cnt], tmp_mval.str.len);
 				subscripts[cnt].len_used = tmp_mval.str.len;
 				memcpy(subscripts[cnt++].buf_addr, tmp_mval.str.addr, tmp_mval.str.len);
-				/* we have now copied the correctly transformed subscript for ydb_encode_s() */
+				/* we have now copied the correctly transformed subscript for yed_encode_json() */
 				while (*ptr++)
 					;	/* skip to start of next subscript */
 			}
 			cnt_save = cnt;
-			status = ydb_encode_s(&variable, cnt, subscripts, format, &zyencode_json);
+			status = yed_encode_json(&variable, cnt, subscripts, format, &zyencode_json, TRUE);
 			gvname_env_restore(gblp1);
 			if (outofband)
 				async_action(FALSE);
@@ -274,7 +274,7 @@ void op_zyencode(void)
 			value->str.len = SNPRINTF(value->str.addr, MAX_NUM_SIZE, "%lu", --chunk_cnt);
 			op_gvput(value);
 			gvname_env_restore(gblp1);	/* naked indicator is restored into gv_currkey */
-			/* zyencode_json.address was returned by Jansson in ydb_encode_s(), which used the system malloc() */
+			/* zyencode_json.address was returned by Jansson in yed_encode_json(), which used the system malloc() */
 			system_free(zyencode_json.address);	/* free after we store the chunk number in op_gvput */
 			zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 			zyencode_json.length = 0;
@@ -319,7 +319,7 @@ void op_zyencode(void)
 			subsc->mvtype = 0; /* initialize mval in the M-stack in case stp_gcol gets called before it is set below */
 			variable.buf_addr = (char *)gv_buff;
 			variable.len_alloc = YDB_MAX_IDENT + 1;	/* 1 for the ^ */
-			variable.buf_addr[0] = '^';	/* make sure ydb_encode_s() knows it's a global */
+			variable.buf_addr[0] = '^';	/* make sure yed_encode_json() knows it's a global */
 			/* gv_target->gvname.var_name.len should never be bigger than YDB_MAX_IDENT, but we'll be extra safe */
 			len = (gv_target->gvname.var_name.len < YDB_MAX_IDENT) ? gv_target->gvname.var_name.len : YDB_MAX_IDENT;
 			memcpy(&variable.buf_addr[1], gv_target->gvname.var_name.addr, len);
@@ -338,12 +338,12 @@ void op_zyencode(void)
 				YDB_MALLOC_BUFFER(&subscripts[cnt], tmp_mval.str.len);
 				subscripts[cnt].len_used = tmp_mval.str.len;
 				memcpy(subscripts[cnt++].buf_addr, tmp_mval.str.addr, tmp_mval.str.len);
-				/* we have now copied the correctly transformed subscript for ydb_encode_s() */
+				/* we have now copied the correctly transformed subscript for yed_encode_json() */
 				while (*ptr++)
 					;	/* skip to start of next subscript */
 			}
 			cnt_save = cnt;
-			status = ydb_encode_s(&variable, cnt, subscripts, format, &zyencode_json);
+			status = yed_encode_json(&variable, cnt, subscripts, format, &zyencode_json, TRUE);
 			gvname_env_restore(gblp2);	/* naked indicator is restored into gv_currkey */
 			if (outofband)
 				async_action(FALSE);
@@ -380,7 +380,7 @@ void op_zyencode(void)
 				length -= value->str.len;
 				address += value->str.len;
 			}
-			/* zyencode_json.address was returned by Jansson in ydb_encode_s(), which used the system malloc() */
+			/* zyencode_json.address was returned by Jansson in yed_encode_json(), which used the system malloc() */
 			system_free(zyencode_json.address);
 			zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 			zyencode_json.length = 0;
@@ -474,10 +474,10 @@ void op_zyencode(void)
 				YDB_MALLOC_BUFFER(&subscripts[cnt_fmt - 1 - cnt], temp_mv.str.len);
 				subscripts[cnt_fmt - 1 - cnt].len_used = temp_mv.str.len;
 				memcpy(subscripts[cnt_fmt - 1 - cnt].buf_addr, temp_mv.str.addr, temp_mv.str.len);
-				/* we have now copied the subscript for ydb_encode_s() */
+				/* we have now copied the subscript for yed_encode_json() */
 			}
 			cnt_save = cnt_fmt;
-			status = ydb_encode_s(&variable, cnt_fmt, subscripts, format, &zyencode_json);
+			status = yed_encode_json(&variable, cnt_fmt, subscripts, format, &zyencode_json, TRUE);
 			if (outofband)
 				async_action(FALSE);
 			if (YDB_OK != status)
@@ -512,7 +512,7 @@ void op_zyencode(void)
 				length -= value->str.len;
 				address += value->str.len;
 			}
-			/* zyencode_json.address was returned by Jansson in ydb_encode_s(), which used the system malloc() */
+			/* zyencode_json.address was returned by Jansson in yed_encode_json(), which used the system malloc() */
 			system_free(zyencode_json.address);
 			zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 			zyencode_json.length = 0;
@@ -584,10 +584,10 @@ void op_zyencode(void)
 				YDB_MALLOC_BUFFER(&subscripts[cnt_fmt - 1 - cnt], temp_mv.str.len);
 				subscripts[cnt_fmt - 1 - cnt].len_used = temp_mv.str.len;
 				memcpy(subscripts[cnt_fmt - 1 - cnt].buf_addr, temp_mv.str.addr, temp_mv.str.len);
-				/* we have now copied the subscript for ydb_encode_s() */
+				/* we have now copied the subscript for yed_encode_json() */
 			}
 			cnt_save = cnt_fmt;
-			status = ydb_encode_s(&variable, cnt_fmt, subscripts, format, &zyencode_json);
+			status = yed_encode_json(&variable, cnt_fmt, subscripts, format, &zyencode_json, TRUE);
 			if (outofband)
 				async_action(FALSE);
 			if (YDB_OK != status)
@@ -639,7 +639,7 @@ void op_zyencode(void)
 			value->str.len = SNPRINTF(value->str.addr, MAX_NUM_SIZE, "%lu", --chunk_cnt);
 			op_gvput(value);
 			gvname_env_restore(gblp1);	/* store destination as naked indicator in gv_currkey */
-			/* zyencode_json.address was returned by Jansson in ydb_encode_s(), which used the system malloc() */
+			/* zyencode_json.address was returned by Jansson in yed_encode_json(), which used the system malloc() */
 			system_free(zyencode_json.address);	/* free after we store the chunk number in op_gvput */
 			zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 			zyencode_json.length = 0;

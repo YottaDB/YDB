@@ -155,12 +155,22 @@ MBSTART	{													\
 	SETUP_THREADGBL_ACCESS;											\
 } MBEND
 
+/* ydb_decode_s() and ydb_encode_s() do some of their work with ydb_data_s(), ydb_get_s(), ydb_node_next_s(), ydb_set_s(),
+ * ydb_subscript_next_s(), and ydb_subscript_previous_s(), and make themselves the active routine again after each call,
+ * since LIBYOTTADB_DONE leaves no routine active. Each of those functions is the active routine while it runs, including
+ * while a trigger that ydb_set_s() fires runs M code and external calls. So when ydb_decode_s() or ydb_encode_s() is the
+ * active routine, it is the caller of the SimpleAPI function that is starting. LIBYOTTADB_INIT2 and VERIFY_NON_THREADED_API
+ * test this only where they would otherwise make a nested call-in frame or return an error, to let those calls through.
+ */
+#define	ENCODE_DECODE_IS_CALLER											\
+	((LYDB_RTN_DECODE == TREF(libyottadb_active_rtn)) || (LYDB_RTN_ENCODE == TREF(libyottadb_active_rtn)))
+
 /* Initialization and cleanup macros for main simpleAPI calls. Having a value in TREF(libyottadb_active_rtn)
  * denotes a simpleAPI routine is active and no other simpleAPI routine can be started - i.e. calls cannot be
  * nested with the exception of ydb_tp_s() which clears this indicator just before it engages the call-back
  * routine which has a high probability of calling more simpleAPI routines, and ydb_encode_s()/ydb_decode_s(),
- * which rely upon ydb_data_s(), ydb_get_s(), ydb_subscript_next_s(), ydb_node_next_s(), and ydb_set_s() to do
- * some of their work.
+ * which rely upon ydb_data_s(), ydb_get_s(), ydb_subscript_next_s(), ydb_subscript_previous_s(), ydb_node_next_s(),
+ * and ydb_set_s() to do some of their work (see ENCODE_DECODE_IS_CALLER).
  *
  * We need two flavors - one for use in routines with a return value and one without.
  */
@@ -168,14 +178,18 @@ MBSTART	{													\
 MBSTART	{															\
 	int		errcode;												\
 																\
-	GBLREF	int	mumps_status;												\
+	GBLREF	int		mumps_status;											\
+	GBLREF	boolean_t	yed_m_command;											\
 																\
 	LIBYOTTADB_RUNTIME_CHECK(RETTYPE, NULL);	/* Note: Also does SETUP_THREADGBL_ACCESS; May return if error */	\
 	assert(ydb_init_complete);	/* must be set by LIBYOTTADB_RUNTIME_CHECK above */					\
 	/* Check if a nested call-in frame is needed (logic similar to INVOKE_YDB_NESTED_CALLIN_AND_RETURN_ON_ERROR,		\
-	 * but cannot be directly used since the return is slightly different here.						\
+	 * but cannot be directly used since the return is slightly different here. A call by ydb_decode_s() or			\
+	 * ydb_encode_s() needs none: when an application calls them, LIBYOTTADB_INIT2 has already made one, and for		\
+	 * ZYDECODE and ZYENCODE, they run in the M frame of the command, as M code does.					\
 	 */															\
-	if (!(frame_pointer->type & SFT_CI))											\
+	assert(!ENCODE_DECODE_IS_CALLER || (frame_pointer->type & SFT_CI) || yed_m_command);	/* the two cases above */	\
+	if (!(frame_pointer->type & SFT_CI) && !ENCODE_DECODE_IS_CALLER)							\
 	{															\
 		boolean_t		error_encountered;									\
 																\
@@ -193,9 +207,10 @@ MBSTART	{															\
 	{															\
 		/* Verify simpleAPI routines are not nesting. If we detect a problem here, the routine has not yet		\
 		 * established the condition handler to take care of these issues so we simulate it's effect by			\
-		 * doing the "set_zstatus", setting TREF(ydb_error_code) and returning the error code.				\
+		 * doing the "set_zstatus", setting TREF(ydb_error_code) and returning the error code. The calls		\
+		 * that ydb_decode_s() and ydb_encode_s() make to do their work are allowed.					\
 		 */														\
-		if (LYDB_RTN_NONE != TREF(libyottadb_active_rtn))								\
+		if ((LYDB_RTN_NONE != TREF(libyottadb_active_rtn)) && !ENCODE_DECODE_IS_CALLER)					\
 		{														\
 			errcode = YDB_ERR_SIMPLEAPINEST;									\
 			SETUP_GENERIC_ERROR_2PARMS(errcode, LYDBRTNNAME(TREF(libyottadb_active_rtn)), LYDBRTNNAME(ROUTINE));	\
@@ -735,8 +750,12 @@ MBSTART {	/* If threaded API but in worker thread, that is OK */						\
 	GBLREF boolean_t simpleThreadAPI_active;								\
 	GBLREF boolean_t caller_func_is_stapi;									\
 	if (simpleThreadAPI_active)										\
-	{													\
-		if (!caller_func_is_stapi)									\
+	{	/* caller_func_is_stapi is set only for the call that a SimpleThreadAPI function makes, and is	\
+		 * cleared below, so the calls that ydb_decode_s() and ydb_encode_s() make to do their work	\
+		 * find it FALSE, also under ydb_decode_st() and ydb_encode_st(). ENCODE_DECODE_IS_CALLER lets	\
+		 * those calls through the SIMPLEAPINOTALLOWED check.						\
+		 */												\
+		if (!caller_func_is_stapi && !ENCODE_DECODE_IS_CALLER)						\
 		{												\
 			SETUP_GENERIC_ERROR(ERR_SIMPLEAPINOTALLOWED);						\
 			DBGAPITP_ONLY(gtm_fork_n_core());							\

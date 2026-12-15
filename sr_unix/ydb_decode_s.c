@@ -24,7 +24,6 @@
 #include "deferred_events_queue.h"
 
 GBLREF	volatile int4		outofband;
-GBLREF	int			zydecode_args;
 GBLREF	zydecode_glvn_ptr	dglvnp;
 
 /* Jansson function pointers, set by yed_dl_load(), that ydb_encode_s.c also uses */
@@ -36,12 +35,12 @@ GBLDEF	json_t		*(*yed_new_object)(void),
 			*(*yed_new_true)(void),
 			*(*yed_new_false)(void),
 			*(*yed_new_null)(void);
-GBLDEF	char		*(*yed_encode_json)(const json_t *, size_t);
+GBLDEF	char		*(*yed_dump_json)(const json_t *, size_t);
 GBLDEF	int		(*yed_set_object)(json_t *, const char *, json_t *),
 			(*yed_set_array)(json_t *, json_t *);
 
 /* Jansson function pointers, set by yed_dl_load(), that only this file uses */
-STATICDEF	json_t		*(*yed_decode_json)(const char *, size_t, size_t, json_error_t *),
+STATICDEF	json_t		*(*yed_load_json)(const char *, size_t, size_t, json_error_t *),
 				*(*yed_obj_next_value)(void *),
 				*(*yed_get_arr_value)(const json_t *, size_t);
 STATICDEF	void		*(*yed_get_obj_iter)(json_t *),
@@ -57,20 +56,22 @@ STATICDEF	double		(*yed_get_real_value)(const json_t *);
 STATICDEF	ydb_var_types	decode_type;
 STATICDEF	locale_t	yed_c_locale = (locale_t)0;	/* The C locale; see yed_dl_load() */
 
-STATICFNDCL	boolean_t	yed_is_array_like(json_t *jansson_object);
-STATICFNDCL	int		yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
-					json_t *jansson_object);
-STATICFNDCL	int		yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
-					json_t *jansson_object);
-STATICFNDCL	int		yed_decode_string(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
-					json_t *jansson_object);
-STATICFNDCL	int		yed_decode_integer(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
-					json_t *jansson_object);
-STATICFNDCL	int		yed_decode_real(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
-					json_t *jansson_object);
-STATICFNDCL	int		yed_decode_constant(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
-					json_type type);
-STATICFNDCL	void		yed_canonical_number(ydb_buffer_t *buff);
+STATICFNDCL	inline int		yed_set(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
+						const ydb_buffer_t *value);
+STATICFNDCL	inline boolean_t	yed_is_array_like(json_t *jansson_object);
+STATICFNDCL	int			yed_decode_object(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
+						json_t *jansson_object);
+STATICFNDCL	int			yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
+						json_t *jansson_object);
+STATICFNDCL	int			yed_decode_string(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
+						json_t *jansson_object);
+STATICFNDCL	int			yed_decode_integer(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
+						json_t *jansson_object);
+STATICFNDCL	int			yed_decode_real(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
+						json_t *jansson_object);
+STATICFNDCL	inline int		yed_decode_constant(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray,
+						json_type type);
+STATICFNDCL	inline void		yed_canonical_number(ydb_buffer_t *buff);
 
 /*
  * Routine to decode a formatted string in to a local or global
@@ -90,12 +91,6 @@ STATICFNDCL	void		yed_canonical_number(ydb_buffer_t *buff);
 int ydb_decode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
 			const char *format, const ydb_string_t *value)
 {
-	ydb_buffer_t	cur_subsarray[YDB_MAX_SUBS] = {0};
-	boolean_t	error_encountered;
-	json_t		*jansson_object = NULL;
-	json_error_t	jansson_error;
-	int		decode_svn_index, i, key_size, status;
-	char		*curpool = NULL;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
@@ -103,25 +98,41 @@ int ydb_decode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 					 * so needs to be first invocation after SETUP_THREADGBL_ACCESS to avoid any error
 					 * scenarios from not resetting this global variable even though this function returns.
 					 */
-	assert(!yed_lydb_rtn);	/* ydb_encode_s() and ydb_decode_s() set to TRUE, and they should never be nested */
-	if (zydecode_args)     /* zydecode_args is > 0 if called by op_zydecode() */
-		TREF(libyottadb_active_rtn) = LYDB_RTN_DECODE;	/* Set active routine when called by op_zydecode() */
-	else
-		/* Verify entry conditions, make sure YDB CI environment is up etc. */
-		LIBYOTTADB_INIT(LYDB_RTN_DECODE, (int));        /* Note: macro could return from this function in case of errors */
+	return yed_decode_json(varname, subs_used, subsarray, format, value, FALSE);
+}
+
+/*
+ * Decodes the JSON string in value in to the local or global variable named by varname, subs_used, and subsarray.
+ * format is currently ignored, but may be used in the future to select a variant of JSON. ydb_decode_s() calls this
+ * function with m_command FALSE, and op_zydecode() calls it with m_command TRUE. YED_INIT and YED_DONE start and end it
+ * as each caller needs, and each return after YED_INIT runs YED_DONE first, as any return added later must.
+ */
+int yed_decode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray, const char *format,
+			const ydb_string_t *value, boolean_t m_command)
+{
+	ydb_buffer_t		cur_subsarray[YDB_MAX_SUBS] = {0};
+	boolean_t		error_encountered;
+	json_t			*jansson_object = NULL;
+	json_error_t		jansson_error;
+	int			decode_svn_index, i, key_size, status;
+	char			*curpool = NULL;
+	libyottadb_routines	save_active_rtn = LYDB_RTN_NONE;
+	DCL_THREADGBL_ACCESS;
+
+	SETUP_THREADGBL_ACCESS;
+	YED_INIT(LYDB_RTN_DECODE, m_command, save_active_rtn);	/* Note: macro could return in case of errors */
 	ESTABLISH_NORET(ydb_simpleapi_ch, error_encountered);
 	if (error_encountered)
 	{
 		system_free(curpool);
 		yed_object_decref(jansson_object);
-		yed_lydb_rtn = FALSE;
 		REVERT;
+		YED_DONE(m_command, save_active_rtn);
 		return ((ERR_TPRETRY == SIGNAL) ? YDB_TP_RESTART : -(TREF(ydb_error_code)));
 	}
 	/* Check if an outofband action that might care about has popped up */
 	if (outofband)
 		outofband_action(FALSE);
-	yed_lydb_rtn = TRUE;
 	/* Do some validation */
 	VALIDATE_VARNAME(varname, subs_used, FALSE, LYDB_RTN_DECODE, -1, decode_type, decode_svn_index);
 	if (NULL == value)
@@ -146,12 +157,12 @@ int ydb_decode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 	}
 	if (!yed_dl_complete)
 		yed_dl_load((char *)LYDBRTNNAME(LYDB_RTN_DECODE));
-	jansson_object = yed_decode_json(value->address, value->length, 0, &jansson_error);
+	jansson_object = yed_load_json(value->address, value->length, 0, &jansson_error);
 	if (NULL == jansson_object)
 		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_JANSSONINVALIDJSON, 4,
 			LEN_AND_STR(jansson_error.text), LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_DECODE)));
 	if (LYDB_VARREF_GLOBAL == decode_type)
-		if (zydecode_args)	/* zydecode_args is > 0 if called by op_zydecode() */
+		if (m_command)	/* ZYDECODE: the command's global gives the key size */
 			key_size = dglvnp->gblp[0]->s_gv_cur_region->max_key_size;
 		else
 			key_size = MAX_KEY_SZ;
@@ -175,9 +186,26 @@ int ydb_decode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
 		status = yed_decode_object(varname, subs_used, cur_subsarray, jansson_object);
 	system_free(curpool);
 	yed_object_decref(jansson_object);
-	yed_lydb_rtn = FALSE;
-	LIBYOTTADB_DONE;
 	REVERT;
+	assert(ENCODE_DECODE_IS_CALLER);	/* The last SimpleAPI call made ydb_decode_s() active again */
+	YED_DONE(m_command, save_active_rtn);
+	return status;
+}
+
+/*
+ * ydb_decode_s() sets each node with ydb_set_s(), through this function, which makes it the active routine again after
+ * each call. A SimpleAPI call added to this file needs a function like this one, and its name in the lists of these
+ * functions in the comments before ENCODE_DECODE_IS_CALLER and LIBYOTTADB_INIT2 in libyottadb_int.h.
+ */
+STATICFNDEF inline int yed_set(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray, const ydb_buffer_t *value)
+{
+	int	status;
+	DCL_THREADGBL_ACCESS;
+
+	SETUP_THREADGBL_ACCESS;
+	assert(LYDB_RTN_DECODE == TREF(libyottadb_active_rtn));
+	status = ydb_set_s(varname, subs_used, subsarray, value);
+	YED_ACTIVE_AGAIN(LYDB_RTN_DECODE);
 	return status;
 }
 
@@ -193,7 +221,7 @@ int ydb_decode_s(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t 
  * scalar below the top, as nothing else shows it was there. At the top, where ydb_encode_s() always writes an object or
  * array, it writes a scalar as the "" key, so the object comes back as it was.
  */
-STATICFNDEF boolean_t yed_is_array_like(json_t *jansson_object)
+STATICFNDEF inline boolean_t yed_is_array_like(json_t *jansson_object)
 {
 	void		*iterator;
 	const char	*key;
@@ -389,7 +417,7 @@ STATICFNDEF int yed_decode_string(const ydb_buffer_t *varname, int subs_used, yd
 	value = yed_get_string_value(jansson_object);
 	assert(NULL != value);	/* This function should only be called if jansson_object was previously confirmed to be a string */
 	value_len = strlen(value);
-	if ((LYDB_VARREF_GLOBAL == decode_type) && zydecode_args)	/* zydecode_args is > 0 if called by op_zydecode() */
+	if ((LYDB_VARREF_GLOBAL == decode_type) && yed_m_command)	/* yed_m_command is TRUE if called by op_zydecode() */
 		record_size = dglvnp->gblp[0]->s_gv_cur_region->max_rec_size;
 	else
 		record_size = YDB_MAX_STR;
@@ -418,7 +446,7 @@ STATICFNDEF int yed_decode_string(const ydb_buffer_t *varname, int subs_used, yd
 		value_buffer.len_alloc = SIZEOF(number);
 		value_buffer.buf_addr = number;
 	}
-	return ydb_set_s(varname, subs_used, subsarray, &value_buffer);
+	return yed_set(varname, subs_used, subsarray, &value_buffer);
 }
 
 /*
@@ -429,7 +457,7 @@ STATICFNDEF int yed_decode_string(const ydb_buffer_t *varname, int subs_used, yd
  * that stores it could garbage collect the stringpool first. The number must be inside the range of M numbers, as s2n()
  * issues NUMOFLOW for one that is too large.
  */
-STATICFNDEF void yed_canonical_number(ydb_buffer_t *buff)
+STATICFNDEF inline void yed_canonical_number(ydb_buffer_t *buff)
 {
 	mval	number, *numberp = &number;
 
@@ -465,7 +493,7 @@ STATICFNDEF int yed_decode_integer(const ydb_buffer_t *varname, int subs_used, y
 		value_buffer.len_used++;
 		value_buffer.len_alloc++;
 	}
-	return ydb_set_s(varname, subs_used, subsarray, &value_buffer);
+	return yed_set(varname, subs_used, subsarray, &value_buffer);
 }
 
 STATICFNDEF int yed_decode_real(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_t *jansson_object)
@@ -481,7 +509,7 @@ STATICFNDEF int yed_decode_real(const ydb_buffer_t *varname, int subs_used, ydb_
 		value_buffer.len_alloc = SIZEOF(YED_JSON_NEGATIVE_ZERO);
 		value_buffer.len_used = STR_LIT_LEN(YED_JSON_NEGATIVE_ZERO);
 		value_buffer.buf_addr = YED_JSON_NEGATIVE_ZERO;
-		return ydb_set_s(varname, subs_used, subsarray, &value_buffer);
+		return yed_set(varname, subs_used, subsarray, &value_buffer);
 	}
 	/* Write it after a NUL prefix, in "%G" form, as s2n() only reads an exponent after an upper case "E" */
 	buffer[0] = YED_NUL;
@@ -504,7 +532,7 @@ STATICFNDEF int yed_decode_real(const ydb_buffer_t *varname, int subs_used, ydb_
 		value_buffer.buf_addr = &buffer[1];
 		yed_canonical_number(&value_buffer);
 	}
-	return ydb_set_s(varname, subs_used, subsarray, &value_buffer);
+	return yed_set(varname, subs_used, subsarray, &value_buffer);
 }
 
 /*
@@ -566,7 +594,7 @@ double yed_strtod(const char *str)
  *
  *	type is JSON_OBJECT, JSON_ARRAY, JSON_TRUE, JSON_FALSE, or JSON_NULL
  */
-STATICFNDEF int yed_decode_constant(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_type type)
+STATICFNDEF inline int yed_decode_constant(const ydb_buffer_t *varname, int subs_used, ydb_buffer_t *subsarray, json_type type)
 {
 	ydb_buffer_t	value_buffer;
 
@@ -599,7 +627,7 @@ STATICFNDEF int yed_decode_constant(const ydb_buffer_t *varname, int subs_used, 
 			value_buffer.buf_addr = YED_JSON_NULL;
 			break;
 	}
-	return ydb_set_s(varname, subs_used, subsarray, &value_buffer);
+	return yed_set(varname, subs_used, subsarray, &value_buffer);
 }
 
 /*

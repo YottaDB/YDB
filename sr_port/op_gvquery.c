@@ -34,8 +34,7 @@ GBLREF gv_key		*gv_currkey, *gv_altkey;
 GBLREF spdesc		stringpool;
 GBLREF gd_region	*gv_cur_region;
 GBLREF mstr             extnam_str;
-GBLREF int		zyencode_args;
-GBLREF boolean_t	yed_lydb_rtn;
+GBLREF boolean_t	yed_encode_running;
 
 /* This function is the entry point for $query(gvn) or $query(gvn,1) that indicates a "formward" query.
  * "gv_currkey" already points to the input "gvn".
@@ -75,10 +74,10 @@ void op_gvquery(mval *v)
 	acc_meth = REG_ACC_METH(gv_cur_region);
 	/* Modify gv_currkey such that a gvcst_search of the resulting key will find the next available record in collation order */
 	assert(dba_usr != acc_meth);
-	/* ydb_encode_s() (yed_lydb_rtn is TRUE) walks a tree from node to node, so it needs the node that follows a key that
+	/* ydb_encode_s() (yed_encode_running is TRUE) walks a tree from node to node, so it needs the node that follows a key that
 	 * ends in a null subscript, never the first subscript at that level.
 	 */
-	if (TREF(gv_last_subsc_null) && (NEVER == gv_cur_region->std_null_coll) && !yed_lydb_rtn)
+	if (TREF(gv_last_subsc_null) && (NEVER == gv_cur_region->std_null_coll) && !yed_encode_running)
 	{	/* Treat null subscript specification as a special meaning (to get the first subscript) */
 		if ((last_gvquery_key->end != gv_currkey->end)
 		    || memcmp(last_gvquery_key->base, gv_currkey->base, last_gvquery_key->end))
@@ -127,10 +126,11 @@ void op_gvquery(mval *v)
 	}
 	/* The M runtime command, ZYENCODE, runs in an executable frame, but it calls in to the SimpleAPI to do its work.
 	 * So when it calls this function, it needs to execute like it's in SimpleAPI mode, but the IS_SIMPLEAPI_MODE macro
-	 * returns false because the top stack frame isn't a call-in frame, as mentioned. zyencode_args is > 0 when the
-	 * ZYENCODE command is currently active.
+	 * returns false because the top stack frame isn't a call-in frame, as mentioned. yed_encode_running is TRUE while
+	 * yed_encode_json() runs, when no M code runs, unlike the rest of ZYENCODE, which fires any trigger on the global
+	 * that it stores the JSON string in.
 	 */
-	is_simpleapi_mode = IS_SIMPLEAPI_MODE || zyencode_args;
+	is_simpleapi_mode = IS_SIMPLEAPI_MODE || yed_encode_running;
 	assert((is_simpleapi_mode && (NULL == v)) || (!is_simpleapi_mode && (NULL != v)));
 	if (!is_simpleapi_mode)
 		v->mvtype = 0;	/* So STP_GCOL (if invoked below) can free up space

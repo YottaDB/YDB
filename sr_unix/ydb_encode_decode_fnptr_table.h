@@ -10,7 +10,7 @@
  *								*
  ****************************************************************/
 
-YDB_ENCODE_DECODE_FNPTR (yed_decode_json,	"json_loadb")
+YDB_ENCODE_DECODE_FNPTR (yed_load_json,		"json_loadb")
 YDB_ENCODE_DECODE_FNPTR (yed_obj_iter_next,	"json_object_iter_next")
 YDB_ENCODE_DECODE_FNPTR (yed_obj_next_key,	"json_object_iter_key")
 YDB_ENCODE_DECODE_FNPTR (yed_obj_next_value,	"json_object_iter_value")
@@ -23,7 +23,7 @@ YDB_ENCODE_DECODE_FNPTR (yed_get_int_value,	"json_integer_value")
 YDB_ENCODE_DECODE_FNPTR (yed_get_real_value,	"json_real_value")
 YDB_ENCODE_DECODE_FNPTR (yed_new_object,	"json_object")
 YDB_ENCODE_DECODE_FNPTR (yed_new_array,		"json_array")
-YDB_ENCODE_DECODE_FNPTR (yed_encode_json,	"json_dumps")
+YDB_ENCODE_DECODE_FNPTR (yed_dump_json,		"json_dumps")
 YDB_ENCODE_DECODE_FNPTR (yed_new_string,	"json_stringn")
 YDB_ENCODE_DECODE_FNPTR (yed_new_integer,	"json_integer")
 YDB_ENCODE_DECODE_FNPTR (yed_new_real,		"json_real")

@@ -89,8 +89,7 @@ GBLREF	unsigned char		t_fail_hist[CDB_MAX_TRIES];
 GBLREF	pthread_mutex_t		thread_mutex;
 GBLREF	uint4			process_id;
 GBLREF  mval			dollar_zstatus;
-GBLREF int			zydecode_args;
-GBLREF int			zyencode_args;
+GBLREF	boolean_t		yed_m_command;
 GBLREF	unsigned short		lks_this_cmd;
 #ifdef DEBUG
 GBLREF	char			*thread_mutex_holder_rtn;
@@ -146,7 +145,7 @@ CONDITION_HANDLER(ydb_simpleapi_ch)
 		assert(!donot_INVOKE_MUMTSTART || gtm_trigger_depth);
 		assert(!tp_pointer->ydb_tp_s_tstart
 			|| (simpleapi_dollar_trestart == dollar_trestart) || (simpleapi_dollar_trestart == (dollar_trestart - 1)));
-		if (!zyencode_args && !zydecode_args)
+		if (!yed_m_command)
 		{
 			TRIGGER_BASE_FRAME_UNWIND_IF_NOMANSLAND;
 			/* Some of the below code is similar to that in "ydb_tp_s" */
@@ -364,7 +363,7 @@ CONDITION_HANDLER(ydb_simpleapi_ch)
 	TREF(sapi_mstrs_for_gc_indx) = 0;
 	TREF(sapi_query_node_subs_cnt) = 0;
 	/* If this message was SUCCESS or INFO, just return to caller. Else UNWIND back to where we were established */
-	if (((SUCCESS == SEVERITY) || (INFO == SEVERITY)) && !zydecode_args && !zyencode_args)
+	if (((SUCCESS == SEVERITY) || (INFO == SEVERITY)) && !yed_m_command)
 		CONTINUE;
 	LIBYOTTADB_DONE;
 	/* If an implicit TP transaction was started by say the "ydb_set_st()" call, then rollback that transaction
