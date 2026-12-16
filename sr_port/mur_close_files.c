@@ -102,6 +102,7 @@ GBLREF	boolean_t		prin_out_dev_failure;
 GBLREF	bool			only_usr_jnlpool_flush;
 #endif
 
+error_def(ERR_CRITSEMFAIL);
 error_def(ERR_FILERENAME);
 error_def(ERR_JNLACTINCMPLT);
 error_def(ERR_JNLBADLABEL);
@@ -121,6 +122,49 @@ error_def(ERR_REPLSTATE);
 error_def(ERR_NOTALLDBRNDWN);
 error_def(ERR_REPLFTOKSEM);
 error_def(ERR_RLBKSTRMSEQ);
+error_def(ERR_TEXT);
+
+STATICFNDCL boolean_t mur_release_db_access_sem(gd_region *reg);
+
+/* ONLINE ROLLBACK keeps the access control semaphore of a database, which "db_init" obtained, until "mur_close_files", and
+ * "gds_rundown" leaves the release to "db_ipcs_reset", which releases the counter and access control semaphores in its
+ * "DB_COUNTER_SEM_INCR < semval" case. "mur_close_files" calls "db_ipcs_reset" only after a successful
+ * "gds_rundown" that removed the shared memory of a database that "mur_open_files" fully opened. In every other case
+ * ("gds_rundown" did not remove the shared memory because other processes are attached, "gds_rundown" failed, or
+ * "mur_open_files" failed after "gvcst_init" of the database), release the counter and access control semaphores here,
+ * instead of at process exit. Otherwise a process that waits in "db_init" for that semaphore can hold a semaphore that this
+ * process waits for later in "mur_close_files". For example, MUPIP REPLICATE -SOURCE -START holds the ftok semaphore of the
+ * replication instance file while the Source Server that MUPIP REPLICATE -SOURCE -START forks opens the database.
+ */
+STATICFNDEF boolean_t mur_release_db_access_sem(gd_region *reg)
+{
+	unix_db_info	*udi;
+	sgmnt_addrs	*csa;
+	int		save_errno;
+
+	udi = FILE_INFO(reg);
+	csa = &udi->s_addrs;
+	assert(jgbl.onlnrlbk && udi->grabbed_access_sem);
+	if (udi->counter_acc_incremented)
+	{
+		assert(!reg->read_only); /* ONLINE ROLLBACK must be a read/write process */
+		if (0 != (save_errno = do_semop(udi->semid, DB_COUNTER_SEM, -DB_COUNTER_SEM_INCR, SEM_UNDO)))
+		{
+			gtm_putmsg_csa(CSA_ARG(csa) VARLSTCNT(8) ERR_CRITSEMFAIL, 2, DB_LEN_STR(reg), ERR_TEXT, 2,
+				RTS_ERROR_TEXT("mur_close_files - write semaphore release"), save_errno);
+			return FALSE;
+		}
+		udi->counter_acc_incremented = FALSE;
+	}
+	if (0 != (save_errno = do_semop(udi->semid, DB_CONTROL_SEM, -1, SEM_UNDO)))
+	{
+		gtm_putmsg_csa(CSA_ARG(csa) VARLSTCNT(8) ERR_CRITSEMFAIL, 2, DB_LEN_STR(reg), ERR_TEXT, 2,
+			RTS_ERROR_TEXT("mur_close_files - access control semaphore release"), save_errno);
+		return FALSE;
+	}
+	udi->grabbed_access_sem = FALSE;
+	return TRUE;
+}
 
 STATICFNDCL void mur_remove_unused_recvpool_sem(char *instfilename, int semid, time_t semid_ctime);
 
@@ -903,10 +947,26 @@ boolean_t mur_close_files(void)
 		 * successfully for this region. Increment wrn_count in this case
 		 */
 		assert(!mur_options.update || rctl->standalone || !murgbl.clean_exit);
-		if (rctl->standalone && (EXIT_NRM == rundown_status))
-			/* Avoid db_ipcs_reset if "gds_rundown" did not remove shared memory */
-			if ((NULL != udi) && udi->shm_deleted && !db_ipcs_reset(reg))
-				wrn_count++;
+		if (NULL != udi)
+		{
+			if (rctl->standalone && (EXIT_NRM == rundown_status) && udi->shm_deleted)
+			{	/* This process fully opened the region for the update, and "gds_rundown" succeeded and removed
+				 * shared memory. Call db_ipcs_reset to release the counter and access control semaphores and reset
+				 * the semaphore and shared memory ids in the file header.
+				 */
+				if (!db_ipcs_reset(reg))
+					wrn_count++;
+			} else if (jgbl.onlnrlbk && udi->grabbed_access_sem)
+			{	/* ONLINE ROLLBACK still holds the access control semaphore, because "gds_rundown" did not remove
+				 * shared memory (other processes, such as a Source Server, are still attached, or an online freeze
+				 * kept the final flush from completing), "gds_rundown" failed, or "mur_open_files" failed after
+				 * "gvcst_init" of the region. Release the counter and access control semaphores now (see the
+				 * comment before "mur_release_db_access_sem").
+				 */
+				if (!mur_release_db_access_sem(reg))
+					wrn_count++;
+			}
+		}
 		rctl->standalone = FALSE;
 		rctl->gd = NULL;
 		rctl->csa = NULL;
