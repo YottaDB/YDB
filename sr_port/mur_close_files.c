@@ -122,6 +122,53 @@ error_def(ERR_NOTALLDBRNDWN);
 error_def(ERR_REPLFTOKSEM);
 error_def(ERR_RLBKSTRMSEQ);
 
+STATICFNDCL void mur_remove_unused_recvpool_sem(char *instfilename, int semid, time_t semid_ctime);
+
+/* Remove the Receive Pool semaphore set "semid" that ROLLBACK created and could not remove because it did not get the ftok
+ * semaphore of the replication instance file. The caller holds that ftok semaphore now. Since every process that grabs the
+ * Receive Pool semaphores holds the ftok semaphore while it does so, the semaphore set is unused if its access control,
+ * counter and options semaphores are all 0. Leave the semaphore set alone if it is in use, if it no longer is the one that
+ * ROLLBACK created, or if a Receive Pool now exists.
+ */
+STATICFNDEF void mur_remove_unused_recvpool_sem(char *instfilename, int semid, time_t semid_ctime)
+{
+	repl_inst_hdr		repl_instance;
+	struct semid_ds		semstat;
+	union semun		semarg;
+	int			semnum;
+
+	repl_inst_read(instfilename, (off_t)0, (sm_uc_ptr_t)&repl_instance, SIZEOF(repl_inst_hdr));
+	/* Another process may have updated the instance file header before this process got the ftok semaphore. Leave the
+	 * semaphore set alone if the file header now names a different semaphore set (for example one that a Receiver Server
+	 * created after removing this one), or if the file header names a Receive Pool, which a Receiver Server owns together
+	 * with the semaphore set.
+	 */
+	if ((semid != repl_instance.recvpool_semid) || (semid_ctime != repl_instance.recvpool_semid_ctime)
+			|| (INVALID_SHMID != repl_instance.recvpool_shmid))
+		return;
+	semarg.buf = &semstat;
+	/* The semaphore set may no longer exist (for example if MUPIP RUNDOWN removed it), or the id may now name a new
+	 * semaphore set that the system created with the same id. The creation time tells the two apart.
+	 */
+	if ((-1 == semctl(semid, RECV_POOL_ACCESS_SEM, IPC_STAT, semarg)) || (semstat.sem_ctime != semid_ctime))
+		return;
+	for (semnum = RECV_POOL_ACCESS_SEM; semnum <= RECV_SERV_OPTIONS_SEM; semnum++)
+	{	/* A non-zero access control, counter or options semaphore means that a process uses the semaphore set, so
+		 * leave the semaphore set alone. An error from "semctl" also leaves the semaphore set alone.
+		 */
+		if (0 != semctl(semid, semnum, GETVAL))
+			return;
+	}
+	/* If the removal fails, keep the ids in the file header, as the semaphore set may still exist. MUPIP RUNDOWN or the
+	 * next Receiver Server startup then cleans up the semaphore set.
+	 */
+	if (-1 == sem_rmid(semid))
+		return;
+	repl_instance.recvpool_semid = INVALID_SEMID;
+	repl_instance.recvpool_semid_ctime = 0;
+	repl_inst_write(instfilename, (off_t)0, (sm_uc_ptr_t)&repl_instance, SIZEOF(repl_inst_hdr));
+}
+
 boolean_t mur_close_files(void)
 {
 	char 			*head_jnl_fn, *rename_fn, fn[MAX_FN_LEN + STR_LIT_LEN(PREFIX_ROLLED_BAK) + 1];
@@ -146,7 +193,7 @@ boolean_t mur_close_files(void)
 	repl_inst_hdr_ptr_t	inst_hdr = NULL;
 	seq_num			max_strm_seqno[MAX_SUPPL_STRMS], this_strm_seqno;
 	boolean_t		incr_jnlpool_rlbk_cycle = TRUE, got_ftok, anticipatory_freeze_available, was_crit;
-	boolean_t		inst_frozen = FALSE, strm_seqno_nonzero;
+	boolean_t		inst_frozen = FALSE, strm_seqno_nonzero, decr_ftok_counter, remove_recvpool_sem;
 	gtmsource_local_ptr_t	gtmsourcelocal_ptr;
 	global_latch_t		*latch;
 	seq_num			max_zqgblmod_seqno = 0, last_histinfo_seqno;
@@ -958,6 +1005,23 @@ boolean_t mur_close_files(void)
 		 */
 		repl_inst_write(udi->fn, (off_t)0, (sm_uc_ptr_t)&repl_instance, SIZEOF(repl_inst_hdr));
 		assert((NULL != jnlpool) && (NULL != jnlpool->jnlpool_dummy_reg));
+#		ifdef DEBUG
+		if (WBTEST_ENABLED(WBTEST_ORLBK_FTOK_HELD_BY_OTHER) && jgbl.onlnrlbk)
+		{	/* Let another process (for example one that waits in "jnlpool_init" for the Journal Pool access control
+			 * semaphore) get the ftok semaphore of the replication instance file before the attempt below
+			 */
+			int	wait_counter;
+
+			util_out_print("INFO : WBTEST_ORLBK_FTOK_HELD_BY_OTHER waiting for another process to hold the ftok"
+				" semaphore", TRUE);
+			for (wait_counter = 0; wait_counter < 300; wait_counter++)	/* at most 5 minutes */
+			{
+				if (1 == semctl(udi->ftok_semid, DB_CONTROL_SEM, GETVAL))
+					break;
+				LONG_SLEEP(1);
+			}
+		}
+#		endif
 		got_ftok = ftok_sem_lock(jnlpool->jnlpool_dummy_reg, IMMEDIATE_TRUE); /* immediate=TRUE */
 		/* Note: The decision to remove the Journal Pool Access Control Semaphores should be based on two things:
 		 * 1. If we have the ftok on the instance file
@@ -969,24 +1033,52 @@ boolean_t mur_close_files(void)
 		mu_replpool_release_sem(&repl_instance, JNLPOOL_SEGMENT, got_ftok && !repl_instance.crash);
 		mu_replpool_release_sem(&repl_instance, RECVPOOL_SEGMENT, got_ftok);
 		if (got_ftok)
+		{	/* Write the semaphore ids that "mu_replpool_release_sem" reset before releasing the ftok lock, as a
+			 * process waiting for the ftok lock can update the instance file header once it gets the lock. Without the
+			 * ftok lock, "mu_replpool_release_sem" removed nothing, so "repl_instance" is as written above while this
+			 * process held the access control semaphores, and writing it again could undo an update by the process
+			 * holding the lock.
+			 */
+			repl_inst_write(udi->fn, (off_t)0, (sm_uc_ptr_t)&repl_instance, SIZEOF(repl_inst_hdr));
 			ftok_sem_release(jnlpool->jnlpool_dummy_reg, FALSE, TRUE); /* immediate=TRUE */
+		}
 		ASSERT_DONOT_HOLD_REPLPOOL_SEMS;
 		assert(jgbl.onlnrlbk || inst_frozen || !got_ftok
 			|| ((INVALID_SEMID == repl_instance.jnlpool_semid) && (0 == repl_instance.jnlpool_semid_ctime)));
 		assert(jgbl.onlnrlbk || inst_frozen || !got_ftok
 			|| ((INVALID_SEMID == repl_instance.recvpool_semid) && (0 == repl_instance.recvpool_semid_ctime)));
-		repl_inst_write(udi->fn, (off_t)0, (sm_uc_ptr_t)&repl_instance, SIZEOF(repl_inst_hdr));
 		/* Now that the standalone access is released, we should decrement the counter in the ftok semaphore obtained in
 		 * mu_rndwn_repl_instance(). If the counter is zero, ftok_sem_release will automatically remove it from the system
 		 * Since we should be holding the ftok lock to release it, grab the ftok lock first. We don't expect ftok_sem_lock
 		 * to error out because the semaphore should still exist in the system
+		 *
+		 * If the ftok lock could not be obtained above, the Receive Pool semaphores were only released. If there is no
+		 * Receive Pool (ROLLBACK never creates a Receive Pool, so a Receive Pool that exists belongs to a Receiver Server,
+		 * which also owns the semaphore set), the process holding the ftok lock need not use them: "jnlpool_init" (for
+		 * example in a process that defines custom errors, see "gvcst_init") only uses the Journal Pool. Nothing else would
+		 * then remove the semaphore set that ROLLBACK created. As this process no longer holds any access control
+		 * semaphore, waiting for the ftok lock cannot deadlock, so wait for it and remove the semaphore set if it is
+		 * unused. "remove_recvpool_sem" only decides whether to wait, and limits the wait to the case where there is no
+		 * Receive Pool, which is when the semaphore set can be the one that ROLLBACK created.
+		 * "mur_remove_unused_recvpool_sem" reads the instance file header again and checks the semaphore set again while
+		 * holding the ftok lock.
 		 */
 		assert(udi->counter_ftok_incremented || jgbl.onlnrlbk || anticipatory_freeze_available);
-		if (!local_ftok_counter_halted && udi->counter_ftok_incremented)
+		decr_ftok_counter = !local_ftok_counter_halted && udi->counter_ftok_incremented;
+		remove_recvpool_sem = !got_ftok && (INVALID_SEMID != repl_instance.recvpool_semid)
+						&& (INVALID_SHMID == repl_instance.recvpool_shmid);
+		if (decr_ftok_counter || remove_recvpool_sem)
 		{
-			if (!ftok_sem_lock(jnlpool->jnlpool_dummy_reg, IMMEDIATE_FALSE)
-					|| !ftok_sem_release(jnlpool->jnlpool_dummy_reg, udi->counter_ftok_incremented, FALSE))
+			if (!ftok_sem_lock(jnlpool->jnlpool_dummy_reg, IMMEDIATE_FALSE))
 				wrn_count++;
+			else
+			{
+				if (remove_recvpool_sem)
+					mur_remove_unused_recvpool_sem(udi->fn, repl_instance.recvpool_semid,
+										repl_instance.recvpool_semid_ctime);
+				if (!ftok_sem_release(jnlpool->jnlpool_dummy_reg, decr_ftok_counter, FALSE))
+					wrn_count++;
+			}
 		}
 	}
 	if (jgbl.onlnrlbk)

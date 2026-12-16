@@ -141,6 +141,13 @@ int	gtmsource_ipc_cleanup(boolean_t auto_shutdown, int *exit_status, int4 *num_s
 			*exit_status = ABNORMAL_SHUTDOWN;
 		} else if (INVALID_SHMID != udi->shmid)
 		{
+			DEBUG_ONLY(only_usr_jnlpool_flush = true;)
+			repl_inst_flush_jnlpool(TRUE, TRUE);
+			DEBUG_ONLY(only_usr_jnlpool_flush = false;)
+			/* Check the Receive Pool ids only now that "repl_inst_flush_jnlpool" has cleared those that no longer name
+			 * an existing semaphore set or shared memory (for example the semaphore set that an ONLINE ROLLBACK created
+			 * and removed, and whose id it had recorded in the journal pool copy of the instance file header).
+			 */
 			if (INVALID_SEMID != jnlpool->repl_inst_filehdr->recvpool_semid DEBUG_ONLY(&&
 						!(ydb_white_box_test_case_enabled &&
 							(WBTEST_UPD_PROCESS_ERROR == ydb_white_box_test_case_number))))
@@ -149,9 +156,6 @@ int	gtmsource_ipc_cleanup(boolean_t auto_shutdown, int *exit_status, int4 *num_s
 						!(ydb_white_box_test_case_enabled &&
 							 (WBTEST_UPD_PROCESS_ERROR == ydb_white_box_test_case_number))))
 							 repl_log(stderr, TRUE, TRUE, "Receive pool shared memory not removed\n");
-			DEBUG_ONLY(only_usr_jnlpool_flush = true;)
-			repl_inst_flush_jnlpool(TRUE, TRUE);
-			DEBUG_ONLY(only_usr_jnlpool_flush = false;)
 		}
 	}
 	/* We need to keep the journal pool attached when IFOE is configured so that we can check for instance freeze

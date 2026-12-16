@@ -313,6 +313,9 @@ typedef enum {
 						 * "db_init()" opens an encrypted database file) sends SIGILL to the process,
 						 * as if another process sent the signal while the process was inside
 						 * "gtm_free()" */
+	WBTEST_ORLBK_FTOK_HELD_BY_OTHER,	/* 426 : ONLINE ROLLBACK, in "mur_close_files" before it tries to get the ftok
+						 * semaphore of the replication instance file, waits until another process
+						 * holds that ftok semaphore */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {
