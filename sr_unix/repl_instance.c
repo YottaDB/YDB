@@ -1157,6 +1157,7 @@ seq_num	repl_inst_histinfo_truncate(seq_num rollback_seqno)
  */
 void	repl_inst_flush_filehdr()
 {
+	repl_inst_hdr	inst_hdr;
 	unix_db_info	*udi;
 
 	assert(NULL != jnlpool);
@@ -1188,8 +1189,19 @@ void	repl_inst_flush_filehdr()
 		COPY_JCTL_STRMSEQNO_TO_INSTHDR_IF_NEEDED; /* Keep the file header copy of "strm_seqno" uptodate with jnlpool_ctl */
 	assert((NULL == jnlpool->jnlpool_ctl) || udi->s_addrs.now_crit);
 	assert(NULL != jnlpool->repl_inst_filehdr);
+	/* An ONLINE ROLLBACK that removes the receive pool semaphore set resets the id only in the instance file, not in
+	 * "jnlpool->repl_inst_filehdr". Do not write such a stale id to the file, as the next receiver server startup would
+	 * then fail with a REPLREQROLLBACK error. Clear the id in a local copy, and not in the journal pool, since ONLINE
+	 * ROLLBACK updates the receive pool ids in the journal pool ("mu_rndwn_repl_instance") without holding the journal
+	 * pool lock, so this process could see only part of that update and clear a valid id. ONLINE ROLLBACK writes the
+	 * journal pool copy to the instance file again once the rollback holds the journal pool lock ("mur_open_files"), so
+	 * the file has the id again unless the rollback stops with an error before then.
+	 */
+	assert(REPL_INST_HDR_SIZE == SIZEOF(inst_hdr));
+	inst_hdr = *jnlpool->repl_inst_filehdr;
+	clear_stale_recvpool_fields(&inst_hdr);
 	/* flush the instance file header */
-	repl_inst_write(udi->fn, (off_t)0, (sm_uc_ptr_t)jnlpool->repl_inst_filehdr, REPL_INST_HDR_SIZE);
+	repl_inst_write(udi->fn, (off_t)0, (sm_uc_ptr_t)&inst_hdr, REPL_INST_HDR_SIZE);
 }
 
 /* Description:
