@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2022 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2017-2025 YottaDB LLC and/or its subsidiaries. *
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries. *
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -16,6 +16,7 @@
 #include "mdef.h"
 
 #include "gtm_stdio.h"
+#include "gtm_unistd.h"
 #include "gtm_syslog.h"
 #include "gtm_pthread.h"
 #include <stdarg.h>
@@ -53,6 +54,7 @@ GBLREF	int		gtm_errno;
 GBLREF	void		(*stx_error_va_fptr)(int in_error, ...);	/* Function pointer for stx_error_va() so this can avoid
 								 	 * pulling stx_error() into gtmsecshr.								 	 					       */
 GBLREF	uint4		process_id;
+GBLREF	unsigned int	core_in_progress;
 
 error_def(ERR_ASSERT);
 error_def(ERR_DRVLONGJMP);
@@ -109,6 +111,14 @@ int rts_error_va(void *csa, int argcnt, va_list var)
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
+	if (core_in_progress && (getpid() != process_id))
+	{	/* This is the child that "gtm_fork_n_core()" forked to create a core file ("process_id" is still the pid of
+		 * the parent). The condition handlers would act on the state of the parent (for example "dbinit_ch()" would
+		 * remove the database shared memory and semaphores that the parent created and is still using), so do not
+		 * drive them. Terminate this child without a core instead.
+		 */
+		UNDERSCORE_EXIT(EXIT_FAILURE);
+	}
 #	ifdef DEBUG
 	if (TREF(rts_error_unusable) && !TREF(rts_error_unusable_seen))
 	{

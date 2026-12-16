@@ -32,6 +32,7 @@ REFTYPE	int 		gtm_wbox_input_test_case_count;
 
 void wbox_test_init(void);
 void wbox_hold_fork_lock_in_malloc(size_t size);
+void wbox_signal_in_gtm_free(void);
 
 /* List of whitebox testcases */
 typedef enum {
@@ -308,6 +309,10 @@ typedef enum {
 	WBTEST_LFTSIB_CHILD_ZERO,		/* 424 : The first "gvcst_lftsib" of a process reads the first block number it reads
 						 * from an index block as 0, but gets the real block from "t_qread", as in
 						 * WBTEST_SEARCH_CHILD_ZERO */
+	WBTEST_SIGNAL_IN_GTM_FREE,		/* 425 : The first "gtm_free()" called from the encryption plugin (as when
+						 * "db_init()" opens an encrypted database file) sends SIGILL to the process,
+						 * as if another process sent the signal while the process was inside
+						 * "gtm_free()" */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {

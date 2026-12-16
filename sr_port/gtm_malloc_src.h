@@ -126,9 +126,12 @@
  */
 #if !defined(DEBUG) || defined(PRO_BUILD)
 #define WBTEST_HOLD_FORK_LOCK_IN_MALLOC_ONLY(SIZE)
+#define WBTEST_SIGNAL_IN_GTM_FREE_ONLY
 #else
 #define WBTEST_HOLD_FORK_LOCK_IN_MALLOC_ONLY(SIZE)							\
 	WBTEST_ONLY(WBTEST_HOLD_FORK_LOCK_IN_MALLOC, wbox_hold_fork_lock_in_malloc(SIZE);)
+#define WBTEST_SIGNAL_IN_GTM_FREE_ONLY									\
+	WBTEST_ONLY(WBTEST_SIGNAL_IN_GTM_FREE, wbox_signal_in_gtm_free();)
 #endif
 
 /* #GTM_THREAD_SAFE : The below macro (MALLOC) is thread-safe because caller ensures serialization with locks */
@@ -892,6 +895,7 @@ void gtm_free_main(void *addr, int stack_level)	/* Note renamed to gtm_free_dbg 
 			PTHREAD_MUTEX_UNLOCK_IF_NEEDED(was_holder);	/* release exclusive thread lock if needed */
 			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(1) ERR_MEMORYRECURSIVE);
 		}
+		WBTEST_SIGNAL_IN_GTM_FREE_ONLY;
 		INCR_CNTR(smTn);	/* Bump the transaction number */
 		/* Validate null string not overwritten */
 		assert(0 == memcmp(&NullStruct.nullHMark[0], markerChar, SIZEOF(NullStruct.nullHMark)));

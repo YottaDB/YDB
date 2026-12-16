@@ -22,7 +22,10 @@
 #include "wbox_test_init.h"
 #if defined (DEBUG) && !defined (STATIC_ANALYSIS)
 #include "gtm_pthread.h"
+#include "gtm_signal.h"
+#include "gtm_unistd.h"
 #include "sleep.h"
+#include "have_crit.h"
 #endif
 
 void wbox_test_init(void)
@@ -81,5 +84,22 @@ void wbox_hold_fork_lock_in_malloc(size_t size)
 	/* Sleep without handling deferred signals, so that, as with a real malloc(), they are handled only after the release */
 	CLOCK_NANOSLEEP(CLOCK_MONOTONIC, WBTEST_HOLD_FORK_LOCK_SECONDS, 0, RESTART_TRUE, MT_SAFE_FALSE);
 	wbox_fork_lock_release();
+#	endif
+}
+
+/* Called from "gtm_free()" with "gtmMallocDepth" already incremented, when WBTEST_SIGNAL_IN_GTM_FREE is enabled. The first call
+ * from the encryption plugin (INTRPT_IN_CRYPT_SECTION), which for a process that opens an encrypted database is while "db_init()"
+ * sets up the encryption, sends SIGILL to this process. "generic_signal_handler()" handles that SIGILL like one that another
+ * process sent with kill() while this process was inside "gtm_free()".
+ */
+void wbox_signal_in_gtm_free(void)
+{
+#	if defined (DEBUG) && !defined (STATIC_ANALYSIS)
+	static boolean_t	done;
+
+	if (done || (INTRPT_IN_CRYPT_SECTION != intrpt_ok_state))
+		return;
+	done = TRUE;
+	kill(getpid(), SIGILL);
 #	endif
 }

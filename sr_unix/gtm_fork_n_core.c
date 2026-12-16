@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2016 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2019 YottaDB LLC and/or its subsidiaries. *
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries. *
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -52,6 +52,7 @@
 GBLREF boolean_t	created_core;		/* core file was created */
 GBLREF unsigned int	core_in_progress;
 GBLREF int4		exi_condition;
+GBLREF int		process_exiting;
 GBLREF sigset_t		blockalrm;
 #ifdef DEBUG
 GBLREF sgmnt_addrs	*cs_addrs;
@@ -136,6 +137,7 @@ void gtm_fork_n_core(void)
 		{	/* restore interrupt handler */
 			sigaction(SIGINT, &intr, 0);
 			SIGPROCMASK(SIG_SETMASK, &savemask, NULL, rc);
+			--core_in_progress;	/* No core is in progress, so a later call can try again */
 			gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(3) ERR_NOFORKCORE, 0, errno);
 			return;		/* Fork failed, no core done */
 		}
@@ -160,6 +162,17 @@ void gtm_fork_n_core(void)
 	} else
 	{
 		intrpt_ok_state = prev_intrpt_state;	/* Restore from DEFER_INTERRUPTS */
+		/* The signal that drove this core could have interrupted the parent inside "gtm_malloc()" or "gtm_free()",
+		 * in which case this child has a non-zero "gtmMallocDepth" and the encryption plugin "gtm_free()" calls in
+		 * GTMCRYPT_CLOSE (in "gtm_dump_core()") would be nested calls and issue MEMORYRECURSIVE. Setting
+		 * "process_exiting" makes "gtm_free()" return without freeing, which is all this child needs as the child
+		 * terminates right after the core. The plugin clears the keys and passwords before freeing them, so
+		 * the core still does not have them. Set "process_exiting" directly, not with SET_PROCESS_EXITING_TRUE,
+		 * as that macro also sets "intrpt_ok_state" to INTRPT_OK_TO_INTERRUPT, and this child keeps the interrupt
+		 * state of the parent. No event that the parent deferred runs in this child, as "deferred_signal_handler()"
+		 * returns when "process_exiting" is TRUE.
+		 */
+		process_exiting = TRUE;
 		DUMP_CORE;	/* This will (should) not return */
 		UNDERSCORE_EXIT(-1);	/* Protection to kill fork'd process with no rundown by exit handler(s) */
 	}
