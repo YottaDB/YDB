@@ -857,6 +857,16 @@ void mupip_backup(void)
 				sem_id = repl_instance.jnlpool_semid;
 				if (INVALID_SEMID == sem_id)
 					break;
+				/* A valid jnlpool semid with no jnlpool shmid means there is no journal pool to attach to either.
+				 * A ROLLBACK created the semaphores. Either that ROLLBACK is still running, or it left the
+				 * semaphores behind because it was killed or because it could not get the ftok lock at the end
+				 * (see comment in "jnlpool_init" for details). Break out while still holding the ftok lock, as
+				 * otherwise we would loop until a source server creates the journal pool. The code below then
+				 * obtains the access control semaphore. That waits until a running ROLLBACK releases the
+				 * semaphore, and does not wait for semaphores left behind, as those are not held.
+				 */
+				if (INVALID_SHMID == repl_instance.jnlpool_shmid)
+					break;
 				/* A source server sneaked in between when we did the "jnlpool_init" above and set up a
 				 * journal pool. Attach to it after releasing the ftok lock. We expect this situation to be
 				 * rare that we keep retrying.
@@ -891,8 +901,8 @@ void mupip_backup(void)
 		udi = FILE_INFO(jnlpool->jnlpool_dummy_reg);
 		if (INVALID_SEMID != sem_id)
 		{
-			assert(pool_init);
-			assert(repl_instance.crash);
+			assert(pool_init || (INVALID_SHMID == shm_id));
+			assert(!pool_init || repl_instance.crash);
 			semarg.buf = &semstat;
 			if (-1 == semctl(sem_id, DB_CONTROL_SEM, IPC_STAT, semarg))
 			{
@@ -924,6 +934,13 @@ void mupip_backup(void)
 			}
 			udi->grabbed_access_sem = TRUE;
 			udi->counter_acc_incremented = TRUE;
+			if (!pool_init)
+			{	/* A ROLLBACK could have changed the instance file while we waited for the access control semaphore.
+				 * Re-read the file header. The ids do not change as we hold the ftok lock.
+				 */
+				repl_inst_read(udi->fn, (off_t)0, (sm_uc_ptr_t)&repl_instance, SIZEOF(repl_inst_hdr));
+				assert((sem_id == repl_instance.jnlpool_semid) && (shm_id == repl_instance.jnlpool_shmid));
+			}
 		}
 		/* At this point, we either hold the access control lock on the journal pool OR the journal pool
 		 * semaphore doesn't exist. In either case, we can proceed with the "cp" of the instance file
@@ -1139,7 +1156,8 @@ repl_inst_bkup_done1:
 					goto repl_inst_bkup_done2;
 				}
 				assert(!pool_init || ((INVALID_SHMID != shm_id) && (INVALID_SEMID != sem_id)));
-				assert(pool_init || ((INVALID_SHMID == shm_id) && (INVALID_SEMID == sem_id)));
+				assert(pool_init || ((INVALID_SHMID == shm_id)
+							&& ((INVALID_SEMID == sem_id) || udi->grabbed_access_sem)));
 				if (pool_init)
 				{	/* The journal pool exists. Note down the journal seqno from there and copy that onto
 					 * the backed up instance file header. Also, clean up other fields in the backed up
@@ -1183,6 +1201,25 @@ repl_inst_bkup_done1:
 					 * truncate the backed up instance file.
 					 */
 					jnl_seqno = repl_instance.jnl_seqno;
+					if (INVALID_SEMID != sem_id)
+					{	/* The loop above ended with a Journal Pool semaphore id but no Journal Pool, so a
+						 * ROLLBACK created these semaphore sets, and they belong to the live instance file.
+						 * There is no Receive Pool either (asserted below), so the Receive Pool semaphore
+						 * set is also one that a ROLLBACK created. Reset the ids only in the backed up
+						 * instance file. The live instance file keeps them, so that a later process can
+						 * still find and remove the semaphore sets. If sem_id is INVALID_SEMID, the
+						 * instance file names no Journal Pool semaphore set, and the backed up instance
+						 * file is left as copied.
+						 */
+						repl_instance.jnlpool_semid = INVALID_SEMID;
+						repl_instance.jnlpool_semid_ctime = 0;
+						repl_instance.recvpool_semid = INVALID_SEMID;
+						repl_instance.recvpool_semid_ctime = 0;
+						assert(INVALID_SHMID == repl_instance.jnlpool_shmid);
+						assert(INVALID_SHMID == repl_instance.recvpool_shmid);
+						repl_inst_write((char *)mu_repl_inst_reg_list->backup_file.addr, (off_t)0,
+								(sm_uc_ptr_t)&repl_instance, SIZEOF(repl_inst_hdr));
+					}
 				}
 				break;
 			} while (TRUE);

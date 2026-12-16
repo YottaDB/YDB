@@ -3,7 +3,7 @@
  * Copyright (c) 2003-2024 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2025 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -207,12 +207,15 @@ void release_all_locks(unix_db_info *udi, gtmsource_local_ptr_t gtmsourcelocal_p
 	/* We would have attached to the journal pool, grabbed the JNLPOOL and RECVPOOL segment locks,
 	 * when calling mu_rndwn_repl_instance, check and release
 	 */
-	JNLPOOL_SHMDT(jnlpool, status, save_errno); /* Detach from jnlpool */
-	if (-1 == status)
-	{
-		ISSUE_REPLPOOLINST(save_errno, repl_instance.jnlpool_shmid,
-			repl_instance.inst_info.this_instname, "shmdt()");
-		assert(FALSE);
+	if ((NULL != jnlpool) && (NULL != jnlpool->jnlpool_ctl))
+	{	/* There is no journal pool to detach from if no source server is running */
+		JNLPOOL_SHMDT(jnlpool, status, save_errno); /* Detach from jnlpool */
+		if (-1 == status)
+		{
+			ISSUE_REPLPOOLINST(save_errno, repl_instance.jnlpool_shmid,
+				repl_instance.inst_info.this_instname, "shmdt()");
+			assert(FALSE);
+		}
 	}
 	/* Should be holding ftok lock to release the POOL semaphores */
 	/* Below is the ftok lock on the instance file 					*/
@@ -561,12 +564,15 @@ int4 mur_open_files(boolean_t retry)
 			{
 				if (MAXHARDCRITS < llcnt)
 				{
-					if ((llcnt == (MAXHARDCRITS + 1))
-						&& INST_FREEZE_ON_ERROR_POLICY)
-					{
+					if (llcnt == (MAXHARDCRITS + 1))
+					{	/* The process that has to turn off the freeze could be waiting for a lock that
+						 * this process holds. For example, MUPIP BACKUP -NOONLINE -REPLINSTANCE freezes
+						 * the regions and then waits for the journal pool access control semaphore. So
+						 * release all locks.
+						 */
 						send_msg_csa(CSA_ARG(NULL) VARLSTCNT(1) ERR_ORLBKREL);
 						gtm_putmsg_csa(CSA_ARG(NULL) VARLSTCNT(1) ERR_ORLBKREL);
-						assert(gtmsourcelocal_ptr);
+						assert(gtmsourcelocal_ptr || (NULL == jnlpool) || (NULL == jnlpool->jnlpool_ctl));
 						release_all_locks(udi, gtmsourcelocal_ptr, gld_db_files, max_reg_total, rl_last);
 						locks_released = TRUE;
 					}

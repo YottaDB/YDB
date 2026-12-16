@@ -121,6 +121,8 @@ error_def(ERR_TEXT);
 			remove_sem_set(SOURCE);									\
 		else												\
 			rel_sem_immediate(SOURCE, JNL_POOL_ACCESS_SEM);						\
+		udi->grabbed_access_sem = FALSE;								\
+		udi->counter_acc_incremented = FALSE;								\
 	}													\
 }
 
