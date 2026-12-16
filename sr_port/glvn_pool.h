@@ -95,7 +95,14 @@
 		 * control variable, ...): pop the pool back to the frame's mark and restore for_slot[].			\
 		 */														\
 		INDX = (GLVN_POOL_EMPTY != GLVN_INDX(frame_pointer)) ? GLVN_INDX(frame_pointer) : 0;				\
-		op_glvnpop(INDX);												\
+		if ((TREF(glvn_pool_ptr))->top > INDX)										\
+			op_glvnpop(INDX);											\
+		else														\
+			assert((TREF(glvn_pool_ptr))->top == INDX);	/* never below the mark of the frame */			\
+		/* else : The slots this frame took are already popped. Leave "mval_top" alone, as this frame could have saved	\
+		 *	a name and subscripts in a slot of the frame it runs in (see "op_shareslot()"), for example the target	\
+		 *	of SET @"x($get(@y))". Those mvals are in use until that other frame pops the slot.			\
+		 */														\
 		for (I = 1; I <= MAX_FOR_STACK; I++)										\
 		{	/* rewind the for_slot array */										\
 			FINDX = (TREF(glvn_pool_ptr))->for_slot[I];								\
