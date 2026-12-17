@@ -339,6 +339,7 @@ freeze_status	region_freeze_main(gd_region *region, boolean_t freeze, boolean_t 
 		}
 		if (REG_FREEZE_SUCCESS != rval)
 		{
+			DECR_INHIBIT_KILLS(cnl);
 			if (!was_crit)
 			{
 				if (pfrms)
