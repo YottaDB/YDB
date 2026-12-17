@@ -59,37 +59,60 @@ GBLREF lv_val			*active_lv;
 error_def(ERR_GVIS);
 error_def(ERR_REC2BIG);
 
+STATICFNDCL	void			zyencode_chunk_key(unsigned long chunk, int key_end);
+STATICFNDCL	unsigned long		zyencode_longest_chunk(unsigned long first, unsigned long last);
+STATICFNDCL	boolean_t		zyencode_key_in_map(gd_binding *map);
 STATICFNDCL	int			zyencode_chunk_key_too_long(unsigned long length, int rec_size);
 STATICFNDCL	inline int		zyencode_chunk_count_too_long(unsigned long length, int rec_size);
+STATICFNDCL	void			zyencode_spanreg_chunk_too_long(unsigned long length, gvname_info *gblp, int *rec_len,
+								int *key_len);
 STATICFNDCL	void			zyencode_issue_rec2big(int rec_len);
+
+/* Add the chunk number "chunk" as a subscript to "gv_currkey", which has the destination key of ZYENCODE up to "key_end" */
+STATICFNDEF void zyencode_chunk_key(unsigned long chunk, int key_end)
+{
+	unsigned char	buff[MAX_NUM_SIZE];
+	mval		tmp_mval;
+
+	tmp_mval.mvtype = MV_STR;
+	tmp_mval.str.addr = (char *)buff;
+	tmp_mval.str.len = SNPRINTF(tmp_mval.str.addr, MAX_NUM_SIZE, "%lu", chunk);
+	gv_currkey->end = key_end;
+	mval2subsc(&tmp_mval, gv_currkey, gv_cur_region->std_null_coll);
+}
+
+/* Return the chunk number from "first" to "last" whose subscript is the longest. A numeric subscript does not store trailing
+ * zero digits, so the subscript of the last chunk number is not the longest if that number ends in 0 (for example, 120 is
+ * stored as 12, and its subscript is shorter than that of 119). The chunk number before such a last chunk number ends in 9,
+ * and has as many digits as any chunk number up to the last one, so return that one instead.
+ */
+STATICFNDEF unsigned long zyencode_longest_chunk(unsigned long first, unsigned long last)
+{
+	assert(first <= last);
+	return ((0 == (last % 10)) && (first < last)) ? (last - 1) : last;
+}
+
+/* Return TRUE if the key in "gv_currkey" maps to the map entry "map" of the global directory. "map" has to be the map entry of
+ * a key that is not after the key in "gv_currkey", as "gv_srch_map_linear()" searches only forward from "map".
+ */
+STATICFNDEF boolean_t zyencode_key_in_map(gd_binding *map)
+{
+	return (map == gv_srch_map_linear(map, (char *)&gv_currkey->base[0], gv_currkey->end - 1));
+}
 
 /* The global variable destination of ZYENCODE gets one node per chunk of the JSON string, with the chunk number as an added
  * subscript. "gv_currkey" has the destination key, which fits in the region (op_gvname() checked that), but the key with the
- * added subscript might not. Add the chunk number whose subscript is the longest to "gv_currkey" and return 0 if that key
- * fits in the region, after restoring "gv_currkey" to the destination key. If that key does not fit, return its length and
- * leave the chunk number in "gv_currkey", for the caller to issue GVSUBOFLOW for that key.
+ * added subscript might not. Add the chunk number whose subscript is the longest (see "zyencode_longest_chunk()") to
+ * "gv_currkey" and return 0 if that key fits in the region, after restoring "gv_currkey" to the destination key. If that key
+ * does not fit, return its length and leave the chunk number in "gv_currkey", for the caller to issue GVSUBOFLOW for that key.
  */
 STATICFNDEF int zyencode_chunk_key_too_long(unsigned long length, int rec_size)
 {
 	int		key_end, key_len;
-	unsigned char	buff[MAX_NUM_SIZE];
-	unsigned long	chunk;
-	mval		tmp_mval;
 
 	assert(0 < length);	/* yed_encode_json() returns a JSON object, which is at least "{}" */
 	key_end = gv_currkey->end;
-	chunk = (length + rec_size - 1) / rec_size;	/* the last chunk number */
-	/* A numeric subscript does not store trailing zero digits, so the subscript of the last chunk number is not the longest
-	 * if that number ends in 0 (for example, 120 is stored as 12, and its subscript is shorter than that of 119). The chunk
-	 * number before such a last chunk number ends in 9, and has as many digits as any chunk number up to the last one, so
-	 * check that one instead.
-	 */
-	if (0 == (chunk % 10))
-		chunk--;
-	tmp_mval.mvtype = MV_STR;
-	tmp_mval.str.addr = (char *)buff;
-	tmp_mval.str.len = SNPRINTF(tmp_mval.str.addr, MAX_NUM_SIZE, "%lu", chunk);
-	mval2subsc(&tmp_mval, gv_currkey, gv_cur_region->std_null_coll);
+	zyencode_chunk_key(zyencode_longest_chunk(1, (length + rec_size - 1) / rec_size), key_end);
 	key_len = gv_currkey->end + 1;
 	if (key_len > gv_cur_region->max_key_size)
 		return key_len;
@@ -115,6 +138,69 @@ STATICFNDEF inline int zyencode_chunk_count_too_long(unsigned long length, int r
 	return (count_len > rec_size) ? count_len : 0;
 }
 
+/* Same checks as the above two functions, for a destination of ZYENCODE that spans multiple regions. Each chunk can map to a
+ * different region in this case, and is as long as the maximum record size of that region. Chunk numbers that map to the same
+ * map entry of the global directory are next to each other, and map to the same region, so this goes through the map entries
+ * instead of through all chunks. For each map entry, bind the first chunk number to its region, find the last chunk number in
+ * the map entry (a binary search if the rest of the JSON string does not fit in the map entry), and check the longest key of
+ * those chunk numbers. The node that holds the number of chunks is in the region of the destination key. Set "*rec_len" and
+ * "*key_len" to 0 if everything fits, after restoring "gv_currkey" and the region to those of the destination key. If not, set
+ * "*rec_len" or "*key_len" to the length that does not fit, with "gv_currkey" and "gv_cur_region" set to the key and region
+ * that the caller should report.
+ */
+STATICFNDEF void zyencode_spanreg_chunk_too_long(unsigned long length, gvname_info *gblp, int *rec_len, int *key_len)
+{
+	gd_binding	*map;
+	int		count_len, key_end, rec_size;
+	unsigned char	buff[MAX_NUM_SIZE];
+	unsigned long	first, last, high, mid;
+	DCL_THREADGBL_ACCESS;
+
+	SETUP_THREADGBL_ACCESS;
+	assert(0 < length);	/* yed_encode_json() returns a JSON object, which is at least "{}" */
+	*rec_len = *key_len = 0;
+	key_end = gv_currkey->end;
+	for (first = 1; ; first = last + 1)
+	{
+		zyencode_chunk_key(first, key_end);
+		GV_BIND_SUBSNAME_FROM_GVNH_REG_IF_GVSPAN(gblp->s_gd_targ_gvnh_reg, gblp->s_gd_targ_addr, gv_currkey);
+		map = TREF(gd_targ_map);
+		rec_size = gv_cur_region->max_rec_size;
+		if (0 == rec_size)
+		{	/* No room for even a 1-byte chunk */
+			*rec_len = 1;
+			return;
+		}
+		last = first + (length - 1) / rec_size;	/* the last chunk, if the rest of the JSON string is in this region */
+		zyencode_chunk_key(last, key_end);
+		if (!zyencode_key_in_map(map))
+		{	/* Find the last chunk number in "map". "first" is in "map" and "high" is not. */
+			for (high = last, last = first; 1 < (high - last); )
+			{
+				mid = last + (high - last) / 2;
+				zyencode_chunk_key(mid, key_end);
+				if (zyencode_key_in_map(map))
+					last = mid;
+				else
+					high = mid;
+			}
+		}
+		zyencode_chunk_key(zyencode_longest_chunk(first, last), key_end);
+		if ((gv_currkey->end + 1) > gv_cur_region->max_key_size)
+		{
+			*key_len = gv_currkey->end + 1;
+			return;
+		}
+		if (length <= ((last - first + 1) * rec_size))
+			break;
+		length -= (last - first + 1) * rec_size;
+	}
+	gvname_env_restore(gblp);
+	count_len = SNPRINTF((char *)buff, MAX_NUM_SIZE, "%lu", last);
+	if (count_len > gv_cur_region->max_rec_size)
+		*rec_len = count_len;
+}
+
 /* Issue REC2BIG for a record of length "rec_len" that does not fit in the region of the destination key in "gv_currkey" */
 STATICFNDEF void zyencode_issue_rec2big(int rec_len)
 {
@@ -131,6 +217,7 @@ STATICFNDEF void zyencode_issue_rec2big(int rec_len)
 void op_zyencode(void)
 {
 	boolean_t		is_base_var;
+	gd_binding		*chunk_map;
 	gvname_info		*gblp1, *gblp2;
 	int			key_len, rec_len;
 	int			key_end, dollardata_src, status, cnt_fmt = 0, cnt = 0, cnt_save, size = MAX_ZWR_KEY_SZ, rec_size;
@@ -250,11 +337,16 @@ void op_zyencode(void)
 			key_end = gv_currkey->end;
 			address = zyencode_json.address;
 			length = zyencode_json.length;
-			rec_size = gblp1->s_gv_cur_region->max_rec_size;
-			rec_len = zyencode_chunk_count_too_long(length, rec_size);
-			key_len = (0 != rec_len) ? 0 : zyencode_chunk_key_too_long(length, rec_size);
+			if (NULL != gblp1->s_gd_targ_gvnh_reg)
+				zyencode_spanreg_chunk_too_long(length, gblp1, &rec_len, &key_len);
+			else
+			{
+				rec_size = gv_cur_region->max_rec_size;
+				rec_len = zyencode_chunk_count_too_long(length, rec_size);
+				key_len = (0 != rec_len) ? 0 : zyencode_chunk_key_too_long(length, rec_size);
+			}
 			if ((0 != rec_len) || (0 != key_len))
-			{	/* A record or the key of the last chunk is too long, so store no chunk */
+			{	/* A record or the key of a chunk is too long, so store no chunk */
 				system_free(zyencode_json.address);
 				zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 				zyencode_json.length = 0;
@@ -269,12 +361,24 @@ void op_zyencode(void)
 								gv_cur_region);
 			}
 			chunk_cnt = 1;
+			chunk_map = NULL;
 			for (unsigned long remain = length; 0 != remain; remain -= value->str.len, chunk_cnt++)
 			{
 				tmp_mval.mvtype = MV_STR;
 				tmp_mval.str.addr = (char *)buff;
 				tmp_mval.str.len = SNPRINTF(tmp_mval.str.addr, MAX_NUM_SIZE, "%lu", chunk_cnt);
 				mval2subsc(&tmp_mval, gv_currkey, gv_cur_region->std_null_coll);
+				/* If the destination spans multiple regions, switch to the region that this chunk maps to.
+				 * Chunks map to the region of the previous chunk until a chunk is past the map entry of the
+				 * previous chunk.
+				 */
+				if ((NULL != gblp1->s_gd_targ_gvnh_reg) && ((NULL == chunk_map) || !zyencode_key_in_map(chunk_map)))
+				{
+					GV_BIND_SUBSNAME_FROM_GVNH_REG_IF_GVSPAN(gblp1->s_gd_targ_gvnh_reg,
+											gblp1->s_gd_targ_addr, gv_currkey);
+					chunk_map = TREF(gd_targ_map);
+				}
+				rec_size = gv_cur_region->max_rec_size;
 				value->mvtype = MV_STR;
 				value->str.len = (rec_size < length) ? rec_size : length;
 				value->str.addr = address;
@@ -283,7 +387,10 @@ void op_zyencode(void)
 				length -= value->str.len;
 				address += value->str.len;
 			}
-			gv_currkey->base[key_end] = KEY_DELIMITER;
+			/* If the destination spans multiple regions, the last chunk can be in another region, so restore the key
+			 * and the region of the destination node, which holds the number of chunks
+			 */
+			gvname_env_restore(gblp1);
 			value->str.addr = (char *)buff;
 			value->str.len = SNPRINTF(value->str.addr, MAX_NUM_SIZE, "%lu", --chunk_cnt);
 			op_gvput(value);
@@ -618,11 +725,16 @@ void op_zyencode(void)
 			key_end = gv_currkey->end;
 			address = zyencode_json.address;
 			length = zyencode_json.length;
-			rec_size = gblp1->s_gv_cur_region->max_rec_size;
-			rec_len = zyencode_chunk_count_too_long(length, rec_size);
-			key_len = (0 != rec_len) ? 0 : zyencode_chunk_key_too_long(length, rec_size);
+			if (NULL != gblp1->s_gd_targ_gvnh_reg)
+				zyencode_spanreg_chunk_too_long(length, gblp1, &rec_len, &key_len);
+			else
+			{
+				rec_size = gv_cur_region->max_rec_size;
+				rec_len = zyencode_chunk_count_too_long(length, rec_size);
+				key_len = (0 != rec_len) ? 0 : zyencode_chunk_key_too_long(length, rec_size);
+			}
 			if ((0 != rec_len) || (0 != key_len))
-			{	/* A record or the key of the last chunk is too long, so store no chunk */
+			{	/* A record or the key of a chunk is too long, so store no chunk */
 				system_free(zyencode_json.address);
 				zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 				zyencode_json.length = 0;
@@ -637,12 +749,24 @@ void op_zyencode(void)
 								gv_cur_region);
 			}
 			chunk_cnt = 1;
+			chunk_map = NULL;
 			for (unsigned long remain = length; 0 != remain; remain -= value->str.len, chunk_cnt++)
 			{
 				tmp_mval.mvtype = MV_STR;
 				tmp_mval.str.addr = (char *)buff;
 				tmp_mval.str.len = SNPRINTF(tmp_mval.str.addr, MAX_NUM_SIZE, "%lu", chunk_cnt);
 				mval2subsc(&tmp_mval, gv_currkey, gv_cur_region->std_null_coll);
+				/* If the destination spans multiple regions, switch to the region that this chunk maps to.
+				 * Chunks map to the region of the previous chunk until a chunk is past the map entry of the
+				 * previous chunk.
+				 */
+				if ((NULL != gblp1->s_gd_targ_gvnh_reg) && ((NULL == chunk_map) || !zyencode_key_in_map(chunk_map)))
+				{
+					GV_BIND_SUBSNAME_FROM_GVNH_REG_IF_GVSPAN(gblp1->s_gd_targ_gvnh_reg,
+											gblp1->s_gd_targ_addr, gv_currkey);
+					chunk_map = TREF(gd_targ_map);
+				}
+				rec_size = gv_cur_region->max_rec_size;
 				value->mvtype = MV_STR;
 				value->str.len = (rec_size < length) ? rec_size : length;
 				value->str.addr = address;
@@ -651,7 +775,10 @@ void op_zyencode(void)
 				length -= value->str.len;
 				address += value->str.len;
 			}
-			gv_currkey->base[key_end] = KEY_DELIMITER;
+			/* If the destination spans multiple regions, the last chunk can be in another region, so restore the key
+			 * and the region of the destination node, which holds the number of chunks
+			 */
+			gvname_env_restore(gblp1);
 			value->str.addr = (char *)buff;
 			value->str.len = SNPRINTF(value->str.addr, MAX_NUM_SIZE, "%lu", --chunk_cnt);
 			op_gvput(value);

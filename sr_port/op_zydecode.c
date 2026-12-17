@@ -135,6 +135,9 @@ void op_zydecode(void)
 				subsc->str.len = SNPRINTF(subsc->str.addr, MAX_NUM_SIZE, "%d", i);
 				gv_currkey->end = key_end;
 				mval2subsc(subsc, gv_currkey, gv_cur_region->std_null_coll);
+				/* If the source spans multiple regions, switch to the region that this chunk maps to */
+				GV_BIND_SUBSNAME_FROM_GVNH_REG_IF_GVSPAN(gblp2->s_gd_targ_gvnh_reg, gblp2->s_gd_targ_addr,
+										gv_currkey);
 				undef_inhibit_save = undef_inhibit;
 				undef_inhibit = true;	/* handle undefined errors here so we can reset zydecode_args */
 				found = op_gvget(value);
@@ -268,6 +271,9 @@ void op_zydecode(void)
 				subsc->str.len = SNPRINTF(subsc->str.addr, MAX_NUM_SIZE, "%d", i);
 				gv_currkey->end = key_end;
 				mval2subsc(subsc, gv_currkey, gv_cur_region->std_null_coll);
+				/* If the source spans multiple regions, switch to the region that this chunk maps to */
+				GV_BIND_SUBSNAME_FROM_GVNH_REG_IF_GVSPAN(gblp2->s_gd_targ_gvnh_reg, gblp2->s_gd_targ_addr,
+										gv_currkey);
 				undef_inhibit_save = undef_inhibit;
 				undef_inhibit = true;	/* handle undefined errors here so we can reset zydecode_args */
 				found = op_gvget(value);
