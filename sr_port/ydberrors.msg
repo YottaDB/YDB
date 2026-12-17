@@ -101,6 +101,7 @@ TRESTNEW	<Cannot restart transaction because the restart cannot undo an argument
 EXPRTOODEEP	<Expression nesting depth exceeds maximum supported limit>/error/fao=0
 TRIGSUBS2BIG	<Trigger definition for global ^!AD with subscripts !AD has a subscript that is too long to fit in a key with the current collation of the global>/error/fao=4
 COLLCHANGED	<Collation of global ^!AD in database file !AD changed while the operation was in progress>/error/fao=4
+UPDTRIGFAIL	<Update Process could not apply the trigger definition change in the transaction with journal sequence number 0x!16@XQ>/error/fao=1
 !
 ! If there are UNUSEDMSG* lines unused for more than one year and at least two non-patch releases, use them before adding new lines.
 !

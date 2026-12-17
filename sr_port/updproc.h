@@ -2,6 +2,9 @@
  *								*
  *	Copyright 2001, 2014 Fidelity Information Services, Inc	*
  *								*
+ * Copyright (c) 2026 YottaDB LLC and/or its subsidiaries.	*
+ * All rights reserved.						*
+ *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
  *	under a license.  If you do not know the terms of	*
@@ -31,7 +34,8 @@ enum upd_bad_trans_type
 	upd_bad_histinfo_start_seqno2,
 	upd_fence_bad_ztworm_t_num,
 	upd_fence_bad_lgtrig_t_num,
-	upd_bad_key
+	upd_bad_key,
+	upd_bad_trigger
 };
 
 #define	UPD_GV_BIND_NAME(GD_HEADER, GVNAME, GVNH_REG)	GV_BIND_NAME_AND_ROOT_SEARCH(GD_HEADER, &GVNAME, GVNH_REG)

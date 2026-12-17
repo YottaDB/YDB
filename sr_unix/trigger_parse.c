@@ -41,7 +41,6 @@
 
 GBLREF	CLI_ENTRY		*cmd_ary;
 GBLREF	gd_region		*gv_cur_region;
-GBLREF	boolean_t		is_updproc;
 GBLREF	CLI_ENTRY		trigger_cmd_ary[];
 GBLREF	volatile boolean_t	timer_in_handler;
 
@@ -78,14 +77,12 @@ STATICFNDCL boolean_t process_pieces(char *piece_str, uint4 *piece_len);
 
 #define ERROR_MSG_RETURN(STR, LEN, PTR)							\
 {											\
-	assertpro(!is_updproc); /* LGTRIG records should not have parsing errors */	\
 	CONV_STR_AND_PRINT(STR, LEN, PTR);						\
 	return FALSE;									\
 }
 
 #define ERROR_STR_RETURN(STR)								\
 {											\
-	assertpro(!is_updproc); /* LGTRIG records should not have parsing errors */	\
 	util_out_print_gtmio(STR, FLUSH);						\
 	return FALSE;									\
 }

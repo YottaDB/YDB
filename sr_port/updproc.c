@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2025 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -142,6 +142,10 @@ GBLREF	gv_namehead		*gv_target;
 GBLREF	boolean_t		gv_play_duplicate_kills;
 GBLREF		int4		strm_index;
 STATICDEF	boolean_t	set_onln_rlbk_flg;
+/* last_errored_seqno is kept outside updproc_actions() because a TP restart (TPRETRY) unwinds out of updproc_actions()
+ * and the next call would otherwise forget the seqno of the transaction that already failed once.
+ */
+STATICDEF	seq_num		last_errored_seqno;
 LITREF	char			*jrt_label[JRT_RECTYPES];
 
 static	boolean_t		updproc_continue = TRUE;
@@ -158,6 +162,7 @@ error_def(ERR_TEXT);
 error_def(ERR_TPRETRY);
 error_def(ERR_TRIGDEFNOSYNC);
 error_def(ERR_UPDREPLSTATEOFF);
+error_def(ERR_UPDTRIGFAIL);
 
 /* The below logic does "jnl_ensure_open" and other pre-requisites. This code is very similar to t_end.c */
 #define	DO_JNL_ENSURE_OPEN(CSA, JPC)										\
@@ -524,6 +529,7 @@ int updproc(void)
 				assert(!dollar_trestart);
 			}
 			start_jnl_seqno = jnlpool->jnlpool_ctl->jnl_seqno; /* needed when we go back to the beginning of the loop */
+			last_errored_seqno = 0;	/* seqnos played from now on can differ from those before the rollback */
 		} else if (!updproc_continue)
 			break;
 	}
@@ -541,7 +547,6 @@ void updproc_actions(gld_dbname_list *gld_db_files)
 	int4			tupd_num; /* the number of tset/tkill/tzkill records encountered */
 	int4			tcom_num; /* the number of tcom records encountered */
 	seq_num			jnl_seqno, tmpseqno; /* the current jnl_seq no of the Update process */
-	seq_num			last_errored_seqno = 0;
 	int			backptr = 0, key_len, rec_len, tmp_len;
 	char			fn[MAX_FN_LEN];
 	sm_uc_ptr_t		readaddrs;	/* start of current rec in pool */
@@ -1302,8 +1307,21 @@ void updproc_actions(gld_dbname_list *gld_db_files)
 				trigger_rec->str.len = rec->jrec_ztworm.ztworm_str.length;
 				trigger_rec->str.addr = rec->jrec_ztworm.ztworm_str.text;
 				trigger_status = trigger_update_rec(trigger_rec, TRUE, trig_stats, NULL, NULL);
-				assert(TRIG_SUCCESS == trigger_status);
 				POP_MV_STENT();
+				/* The trigger definition change could not be applied on this instance (for example, it does
+				 * not parse with this YottaDB release, or it conflicts with a trigger defined only on this
+				 * supplementary instance). Applying the rest of the transaction would leave the triggers of
+				 * this instance different from those of the originating instance, so treat it as a bad
+				 * transaction instead. trigger_update_rec() buffers its messages (including the reason for
+				 * the failure) until the TP transaction commits, and the OP_TROLLBACK for the bad transaction
+				 * discards them, so write them to the log now. A TP restart discards the messages of the try that
+				 * restarts, so only the try that fails writes them.
+				 */
+				if (TRIG_SUCCESS != trigger_status)
+				{
+					TP_ZTRIGBUFF_PRINT;
+					bad_trans_type = upd_bad_trigger;
+				}
 			}
 #			endif
 		}
@@ -1314,10 +1332,11 @@ void updproc_actions(gld_dbname_list *gld_db_files)
 				"-> Bad trans :: bad_trans_type = %ld type = %ld len = %ld backptr = %ld jnl_seqno = %llu "
 				"[0x%llx]\n", bad_trans_type, rectype, rec_len, backptr, tmpseqno, tmpseqno);
 			upd_proc_local->bad_trans = TRUE;
-			/* We don't expect to be holding crit on any region in case of a bad_trans.
-			 * Nevertheless release crit in PRO just in case we hold it.
+			/* We don't expect to be holding crit on any region in case of a bad_trans, except in the final retry of a
+			 * TP transaction (for example when trigger_update_rec() fails after a restart). OP_TROLLBACK below releases
+			 * crit in that case. Nevertheless release crit in PRO just in case we hold it.
 			 */
-			assert(0 == have_crit(CRIT_HAVE_ANY_REG));
+			assert((0 == have_crit(CRIT_HAVE_ANY_REG)) || (dollar_tlevel && (CDB_STAGNATE <= t_tries)));
 			if (dollar_tlevel)
 			{	/* Copy gv_currkey into temp variable before TROLLBACK overwrites the current variable. */
 				gv_failed_key = (gv_key *)malloc(SIZEOF(gv_key) + gv_currkey->end + 1);
@@ -1343,13 +1362,15 @@ void updproc_actions(gld_dbname_list *gld_db_files)
 			temp_read = 0;
 			temp_write = 0;
 			upd_rec_seqno = tupd_num = tcom_num = 0;
-			/* KEY2BIG and REC2BIG are cases for which we need to make sure it is not a transmission hiccup before we
-			 * go ahead and do the rts_error_csa(GVSUBOFLOW) or rts_error_csa(REC2BIG). That is the reason we give those
-			 * two errors a second chance. Other errors are handled by either throwing an rts_error or asking for an
-			 * unconditional re-transmission (as opposed to only two attempts for GVSUBOFLOW and REC2BIG). By asking for
-			 * a re-transmission we increase our confidence level that this is a configuration issue (with smaller
-			 * keysize on the secondary) and proceed with an rts_error if we see the same symptom. It is possible we
-			 * might have two successive transmissions having the exact same corruption, but that is highly unlikely.
+			/* KEY2BIG, REC2BIG and a trigger definition change that cannot be applied are cases for which we need to
+			 * make sure it is not a transmission hiccup before we go ahead and do the rts_error_csa(GVSUBOFLOW),
+			 * rts_error_csa(REC2BIG) or rts_error_csa(UPDTRIGFAIL). That is the reason we give those errors a second
+			 * chance. Other errors are handled by either throwing an rts_error or asking for an unconditional
+			 * re-transmission (as opposed to only two attempts for GVSUBOFLOW, REC2BIG and UPDTRIGFAIL). By asking for
+			 * a re-transmission we increase our confidence level that this is a configuration issue (for example a
+			 * smaller keysize or an older YottaDB release on the secondary) and proceed with an rts_error if we see the
+			 * same symptom. It is possible we might have two successive transmissions having the exact same corruption,
+			 * but that is highly unlikely.
 			 */
 			if (last_errored_seqno == jnl_seqno)
 			{
@@ -1365,7 +1386,10 @@ void updproc_actions(gld_dbname_list *gld_db_files)
 						endBuff = format_targ_key(fmtBuff, ARRAYSIZE(fmtBuff), gv_failed_key_ptr, TRUE);
 						GV_SET_LAST_SUBSCRIPT_INCOMPLETE(fmtBuff, endBuff);
 						if (NULL != gv_failed_key)	/* Free memory if it has been used */
+						{
 							free(gv_failed_key);
+							gv_failed_key = NULL;
+						}
 						assert(NULL != tmpcsa);
 						assert(NULL != tmpcsa->region);
 						RTS_ERROR_CSA_ABT(tmpcsa, VARLSTCNT(10) ERR_GVSUBOFLOW, 4, (tmp_len+1),
@@ -1377,12 +1401,23 @@ void updproc_actions(gld_dbname_list *gld_db_files)
 						    ((NULL == gv_failed_key) ? gv_currkey : gv_failed_key), TRUE)))
 							end = &buff[MAX_ZWR_KEY_SZ - 1];
 						if (NULL != gv_failed_key)	/* Free memory if it has been used */
+						{
 							free(gv_failed_key);
+							gv_failed_key = NULL;
+						}
 						assert(NULL != tmpcsa);
 						assert(NULL != tmpcsa->region);
 						RTS_ERROR_CSA_ABT(tmpcsa, VARLSTCNT(10) ERR_REC2BIG, 4, val_mv.str.len,
 							(int4)(tmpcsa->region)->max_rec_size, REG_LEN_STR(tmpcsa->region),
 							ERR_GVIS, 2, end - buff, buff);
+						break;
+					case upd_bad_trigger:
+						if (NULL != gv_failed_key)	/* Free memory if it has been used */
+						{
+							free(gv_failed_key);
+							gv_failed_key = NULL;
+						}
+						RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(3) ERR_UPDTRIGFAIL, 1, &tmpseqno);
 						break;
 					default:
 						assert(FALSE && bad_trans_type);
@@ -1392,9 +1427,15 @@ void updproc_actions(gld_dbname_list *gld_db_files)
 			{
 				gv_currkey->base[0] = KEY_DELIMITER;
 				last_errored_seqno = jnl_seqno;
-				/* Free memory on the first unsuccessful attempt if gv_failed_key has been previously used */
+				/* Free memory on the first unsuccessful attempt if gv_failed_key has been previously used. Set the
+				 * variable to NULL, as the variable keeps its value for the next transactions, and a later bad
+				 * transaction that is not TP does not malloc() a new copy.
+				 */
 				if (NULL != gv_failed_key)
+				{
 					free(gv_failed_key);
+					gv_failed_key = NULL;
+				}
 			}
 			continue;
 		}

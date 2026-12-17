@@ -91,6 +91,7 @@ LITDEF	err_msg ydberrors[] = {
 	{ "EXPRTOODEEP", "Expression nesting depth exceeds maximum supported limit", 0, 0 },
 	{ "TRIGSUBS2BIG", "Trigger definition for global ^!AD with subscripts !AD has a subscript that is too long to fit in a key with the current collation of the global", 4, 0 },
 	{ "COLLCHANGED", "Collation of global ^!AD in database file !AD changed while the operation was in progress", 4, 0 },
+	{ "UPDTRIGFAIL", "Update Process could not apply the trigger definition change in the transaction with journal sequence number 0x!16@XQ", 1, 0 },
 };
 
 
@@ -104,7 +105,7 @@ GBLDEF	err_ctl ydberrors_ctl = {
 	256,
 	"YDB",
 	&ydberrors[0],
-	74,
+	75,
 	&ydberrors_undocarr[0],
 	1
 };
