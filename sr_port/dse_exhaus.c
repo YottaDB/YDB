@@ -3,6 +3,9 @@
  * Copyright (c) 2001-2021 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
+ * Copyright (c) 2026 YottaDB LLC and/or its subsidiaries.	*
+ * All rights reserved.						*
+ *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
  *	under a license.  If you do not know the terms of	*
@@ -224,8 +227,15 @@ void dse_exhaus(int4 pp, int4 op)
 		if ((0 < patch_path[pp]) && (patch_path[pp] < cs_addrs->ti->total_blks) && (patch_path[pp] % cs_addrs->hdr->bplmap))
 		{
 			if (1 < ((blk_hdr_ptr_t)bp)->levl)
-				dse_exhaus(pp + 1, op + 1);
-			else if ((1 == ((blk_hdr_ptr_t)bp)->levl) && patch_find_root_search)
+			{	/* In a damaged database, an index block can point to itself or to one of its ancestors. Do not
+				 * search a block that is already being searched, as that would never end. And do not go deeper
+				 * than "patch_path" has room for.
+				 */
+				for (count = 0; (count < pp) && (patch_path[count] != patch_path[pp]); count++)
+					;
+				if ((count == pp) && (MAX_BT_DEPTH > pp))
+					dse_exhaus(pp + 1, op + 1);
+			} else if ((1 == ((blk_hdr_ptr_t)bp)->levl) && patch_find_root_search)
 				dse_find_roots(patch_path[pp]);
 		}
 		last = patch_path[pp];

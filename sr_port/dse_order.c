@@ -3,6 +3,9 @@
  * Copyright (c) 2001-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
+ * Copyright (c) 2026 YottaDB LLC and/or its subsidiaries.	*
+ * All rights reserved.						*
+ *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
  *	under a license.  If you do not know the terms of	*
@@ -172,7 +175,11 @@ int dse_order(block_id srch,
 		}
 		return TRUE;
 	}
-	if ((*pp > 0) && (*pp < cs_addrs->ti->total_blks) && (*pp % cs_addrs->hdr->bplmap))
+	/* In a damaged database, an index block can point to itself or to one of its ancestors. So do not go deeper than the array
+	 * that "pp" points into (MAX_BT_DEPTH + 1 entries) has room for.
+	 */
+	if ((MAX_BT_DEPTH >= patch_path_count)
+		&& (*pp > 0) && (*pp < cs_addrs->ti->total_blks) && (*pp % cs_addrs->hdr->bplmap))
 	{
 		if ((1 < ((blk_hdr_ptr_t)bp)->levl) && dse_order(*pp, pp + 1, op + 1, targ_key, targ_len, 0))
 			return TRUE;
