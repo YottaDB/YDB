@@ -1729,6 +1729,21 @@ MBSTART {												\
 		gvstats_rec_fold(CSA, CNL);							\
 } MBEND
 
+/* Like INCR_GVSTATS_COUNTER, but adds the increment to "cnl->gvstats_rec" right away instead of to "csa->gvstats_pend".
+ * Used for the crit statistics that mutex.c reads from "cnl->gvstats_rec" to decide when to switch between the YDB and
+ * pthread mutex, and when to stop spinning. Those decisions need the current values. The processes that update these
+ * counters are waiting for crit, so the cost of sharing the cache line does not matter. The add is atomic because the
+ * processes do not hold crit at that time.
+ */
+#define	INCR_GVSTATS_CRIT_COUNTER(CSA, CNL, COUNTER)							\
+MBSTART {												\
+	if (0 == (RDBF_NOSTATS & (CSA)->reservedDBFlags))						\
+	{												\
+		(CSA)->gvstats_rec_p->COUNTER++;			/* private or shared stats */	\
+		__atomic_fetch_add(&(CNL)->gvstats_rec.COUNTER, 1, __ATOMIC_RELAXED);			\
+	}												\
+} MBEND
+
 #define	SYNC_RESERVEDDBFLAGS_REG_CSA_CSD(REG, CSA, CSD, CNL)								\
 MBSTART {														\
 	uint4			reservedDBFlags;									\

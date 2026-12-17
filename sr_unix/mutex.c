@@ -37,7 +37,11 @@
 #include "wbox_test_init.h"
 #endif
 
-#define	CAT_CHECK_FREQUENCY		1024	/* Check if mutex type needs to be switched every 1024 crit successes */
+#define	CAT_CHECK_FREQUENCY		1024	/* Check if mutex type needs to be switched every 1024 crit successes. Those are
+						 * counted by "crit_cycle", which each process increments while holding crit, and
+						 * not by "n_crit_success", as processes add to that many increments at a time
+						 * (see GVSTATS_FOLD_INTERVAL), so that can skip any multiple of 1024.
+						 */
 #define	PTHREAD_MUTEX_SWITCH_STREAK	16	/* Do the switch only if the condition is satisfied for 16 consecutive times */
 #define	DFT_DAT_RATIO_THRESHOLD		0.60	/* If change in CFT (called DFT) is greater than 60% of the change in
 						 * CAT (called DAT), we will switch from pthread to ydb mutex.
@@ -116,8 +120,13 @@ GBLDEF	char	*ydb_mutex_benchmark;
 			continue;												\
 		}														\
 		if (IS_MUTEX_TYPE_ADAPTIVE(CURR_MUTEX_TYPE))									\
-		{														\
-			if (0 == CNL->gvstats_rec.n_crit_success % CAT_CHECK_FREQUENCY)						\
+		{	/* "crit_cycle" and "n_crit_success" both count crit successes, but only "crit_cycle" works here.	\
+			 * The process holding crit increments "crit_cycle" by 1, so each value is seen by exactly one process	\
+			 * and every multiple of CAT_CHECK_FREQUENCY is reached. Processes add to "n_crit_success" up to	\
+			 * GVSTATS_FOLD_INTERVAL increments at a time (see "gvstats_rec_fold()"), so its value can skip every	\
+			 * multiple of CAT_CHECK_FREQUENCY, and then the check below is never done.				\
+			 */													\
+			if (0 == (CSA)->critical->crit_cycle % CAT_CHECK_FREQUENCY)						\
 			{													\
 				uint8				delta_n_crit_que_slps;						\
 				DEBUG_YDB_MUTEX_ONLY(uint8	delta_n_crit_yields);						\
@@ -783,7 +792,7 @@ enum cdb_sc gtm_mutex_lock(sgmnt_addrs *csa, mutex_lock_t mutex_lock_type, wait_
 				if (((EBUSY == status) && (MUTEX_LOCK_WRITE == mutex_lock_type)) || (ETIMEDOUT == status))
 				{	/* Got EBUSY from the trylock above or ETIMEDOUT from a previous iteration. */
 					UPDATE_CRIT_COUNTER(csa, state);
-					INCR_GVSTATS_COUNTER(csa, cnl, n_crit_failed, 1);
+					INCR_GVSTATS_CRIT_COUNTER(csa, cnl, n_crit_failed);
 					INCR_GVSTATS_COUNTER(csa, cnl, sq_crit_failed, 1);
 					if (cnl->doing_epoch)
 						INCR_GVSTATS_COUNTER(csa, cnl, n_crits_in_epch, 1);
@@ -848,8 +857,15 @@ enum cdb_sc gtm_mutex_lock(sgmnt_addrs *csa, mutex_lock_t mutex_lock_type, wait_
 							break;
 						}
 						if (IS_MUTEX_TYPE_ADAPTIVE(curr_mutex_type))
-						{
-							if (0 == cnl->gvstats_rec.n_crit_success % CAT_CHECK_FREQUENCY)
+						{	/* "crit_cycle" and "n_crit_success" both count crit successes, but only
+							 * "crit_cycle" works here. The process holding crit increments
+							 * "crit_cycle" by 1, so each value is seen by exactly one process and
+							 * every multiple of CAT_CHECK_FREQUENCY is reached. Processes add to
+							 * "n_crit_success" up to GVSTATS_FOLD_INTERVAL increments at a time (see
+							 * "gvstats_rec_fold()"), so its value can skip every multiple of
+							 * CAT_CHECK_FREQUENCY, and then the check below is never done.
+							 */
+							if (0 == addr->crit_cycle % CAT_CHECK_FREQUENCY)
 							{
 								uint8				delta_n_crit_failed;
 								DEBUG_YDB_MUTEX_ONLY(uint8	delta_n_crit_que_slps = 0);
@@ -1016,7 +1032,7 @@ enum cdb_sc gtm_mutex_lock(sgmnt_addrs *csa, mutex_lock_t mutex_lock_type, wait_
 				? (mutex_spin_parms_ptr_t)(&csa->hdr->mutex_spin_parms)
 				: (mutex_spin_parms_ptr_t)((sm_uc_ptr_t)addr + JNLPOOL_CRIT_SPACE);
 			n_crit_yields = cnl->gvstats_rec.n_crit_yields;
-			INCR_GVSTATS_COUNTER(csa, cnl, n_crit_failed, 1);
+			INCR_GVSTATS_CRIT_COUNTER(csa, cnl, n_crit_failed);
 			if (cnl->doing_epoch)
 				INCR_GVSTATS_COUNTER(csa, cnl, n_crits_in_epch, 1);
 			max_sleep_spin_count = mutex_spin_parms->mutex_sleep_spin_count;
@@ -1088,7 +1104,7 @@ enum cdb_sc gtm_mutex_lock(sgmnt_addrs *csa, mutex_lock_t mutex_lock_type, wait_
 							 */
 					/* Sleep for a very short duration */
 					assert(!csa->now_crit);
-					INCR_GVSTATS_COUNTER(csa, cnl, n_crit_yields, 1);
+					INCR_GVSTATS_CRIT_COUNTER(csa, cnl, n_crit_yields);
 					GTM_REL_QUANT(mutex_spin_parms->mutex_spin_sleep_mask);
 				}
 				if (mutex_switched)
@@ -1207,7 +1223,7 @@ enum cdb_sc gtm_mutex_lock(sgmnt_addrs *csa, mutex_lock_t mutex_lock_type, wait_
 						return (cdb_sc_dbccerr);
 					}
 					INTERLOCK_ADD(&addr->n_msem_waiters, 1);
-					INCR_GVSTATS_COUNTER(csa, cnl, n_crit_que_slps, 1);
+					INCR_GVSTATS_CRIT_COUNTER(csa, cnl, n_crit_que_slps);
 					MUTEX_DPRINT3("%d: Inserted %d into wait queue\n", process_id, free_slot->pid);
 					status = mutex_long_sleep(addr, csa, free_slot);
 					if (cdb_sc_normal != status)
