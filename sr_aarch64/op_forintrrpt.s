@@ -25,12 +25,18 @@
 	.extern	gvcmz_neterr
 	.extern	async_action
 	.extern	outofband_clear
+	.extern	op_forloop
 
 
+/*
+ * Takes the place of op_forloop in the transfer table while an outofband event is pending, so has the same arguments.
+ */
 ENTRY op_forintrrpt
-	stp	x29, x30, [sp, #-16]!
+	stp	x29, x30, [sp, #-48]!
 	mov	x29, sp
 	CHKSTKALIGN				/* Verify stack alignment */
+	stp	x0, x1, [x29, #16]		/* Save the op_forloop arguments */
+	str	x2, [x29, #32]
 	adrp	x2, neterr_pending
 	add	x2, x2, :lo12:neterr_pending
 	ldrb	w9, [x2]
@@ -40,9 +46,9 @@ ENTRY op_forintrrpt
 	bl	gvcmz_neterr
 l1:
 	mov	w0, wzr
-	bl	async_action
+	bl	async_action			/* Returns if the event cannot be handled yet (e.g. MUPIP STOP while holding crit) */
+	ldp	x0, x1, [x29, #16]		/* Restore the op_forloop arguments */
+	ldr	x2, [x29, #32]
 	mov	sp, x29
-	ldp	x29, x30, [sp], #16
-	mov	w13, #1
-	cmp	w13, #0				/* Set condition flags "gt" (what op_forloop returns for "loop is over") */
-	ret
+	ldp	x29, x30, [sp], #48
+	b	op_forloop			/* Do the iteration that this call is for. op_forloop returns to our caller. */

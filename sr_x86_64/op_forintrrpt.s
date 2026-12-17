@@ -25,9 +25,15 @@
 	.extern	gvcmz_neterr
 	.extern	async_action
 	.extern	outofband_clear
+	.extern	op_forloop
 
+#
+# Takes the place of op_forloop in the transfer table while an outofband event is pending, so has the same arguments.
+#
 ENTRY	op_forintrrpt
-	subq	$8, %rsp			# Allocate save area and align stack to 16 bytes
+	pushq	%rdi				# Save the op_forloop arguments. This also aligns the stack to 16 bytes.
+	pushq	%rsi
+	pushq	%rdx
 	CHKSTKALIGN				# Verify stack alignment
 	cmpb	$0, neterr_pending(%rip)
 	je	l1
@@ -36,11 +42,11 @@ ENTRY	op_forintrrpt
 	call	gvcmz_neterr
 l1:
 	movl	$0, %edi
-	call	async_action			# Normally does not return but in case..
-	addq	$8, %rsp			# Remove alignment stack bump
-	movl	$1, %eax
-	cmpl	$0, %eax			# Set condition code "greater than" (what op_forloop returns for "loop is over")
-	ret
+	call	async_action			# Returns if the event cannot be handled yet (e.g. MUPIP STOP while holding crit)
+	popq	%rdx				# Restore the op_forloop arguments
+	popq	%rsi
+	popq	%rdi
+	jmp	op_forloop			# Do the iteration that this call is for. op_forloop returns to our caller.
 # Below line is needed to avoid the ELF executable from ending up with an executable stack marking.
 # This marking is not an issue in Linux but is in Windows Subsystem on Linux (WSL) which does not enable executable stack.
 .section        .note.GNU-stack,"",@progbits
