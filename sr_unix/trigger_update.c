@@ -1386,8 +1386,9 @@ boolean_t trigger_update_rec(mval *trigger_rec, boolean_t noprompt, uint4 *trig_
 				 * half of "trigrec_buff" (this lets us use "strcasestr()") and then move the qualifiers around
 				 * there, using "orig_ptr" as the source.
 				 */
-				int	tail_offset;
-				char	*xecute_ptr;
+				int		tail_offset, xecute_nl_offset, stop_nl_offset;
+				char		*xecute_ptr;
+				boolean_t	do_reorder;
 
 				/* At this point, "ptr" points past the XTENDED_STOP_NEWLINE string */
 				tail_offset = ptr - orig_ptr;
@@ -1401,8 +1402,22 @@ boolean_t trigger_update_rec(mval *trigger_rec, boolean_t noprompt, uint4 *trig_
 				 * If "xecute_ptr" is NULL, it means we found XTENDED_STOP_NEWLINE and decided there is likely
 				 * a need to reorder but did not find XECUTE_MULTI_LINE which is the second piece of information
 				 * needed to do the reorder. So cannot/should-not/need-not do any reordering.
+				 * The reordering below also needs the XECUTE_MULTI_LINE string to end before the
+				 * XTENDED_STOP_NEWLINE string starts (the two can share the newline in between). If the
+				 * XECUTE_MULTI_LINE string comes after the XTENDED_STOP_NEWLINE string, the lengths used below
+				 * would be negative, so leave the definition unchanged, and the parsing below rejects the
+				 * definition.
 				 */
 				if (NULL != xecute_ptr)
+				{
+					/* Offset of the newline that ends the XECUTE_MULTI_LINE string */
+					xecute_nl_offset = (xecute_ptr - ptr) + STR_LIT_LEN(XECUTE_MULTI_LINE) - 1;
+					/* Offset of the newline that starts the XTENDED_STOP_NEWLINE string */
+					stop_nl_offset = tail_offset - XTENDED_STOP_NEWLINE_LEN;
+					do_reorder = (xecute_nl_offset <= stop_nl_offset);
+				} else
+					do_reorder = FALSE;
+				if (do_reorder)
 				{	/* Found XECUTE_STOP_NEWLINE. Do reordering. */
 					int	tail_len, xecute_len, xecute_offset;
 
