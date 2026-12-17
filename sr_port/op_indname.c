@@ -61,7 +61,10 @@ void op_indname(mval *dst, mval *target, mval *subs)
 	} else
 	{
 		end = out - 1;
-		if (*end == ')')
+		/* "end" is before "start" if the target is empty up to the comment delimiter (e.g. a value of ";"). The byte there
+		 * belongs to some other string in the stringpool.
+		 */
+		if ((end >= start) && (*end == ')'))
 			*end = ',';	/* replace trailing ')' with a comma since we're appending more subscripts */
 		else
 			*out++ = '(';
