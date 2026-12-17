@@ -64,6 +64,9 @@ GBLREF	unsigned char	*msp, *stackbase, *stacktop;
 GBLREF	void		(*unw_prof_frame_ptr)(void);
 GBLREF	volatile int4	outofband;
 
+/* Frames that run code in response to an interrupt (and set "gv_namenaked_state" to NAMENAKED_ININTERRUPT) */
+#define INTERRUPT_FRAME_TYPES	(SFT_ZSTEP_ACT | SFT_ZBRK_ACT | SFT_ZTRAP | SFT_DEV_ACT | SFT_ZINTR | SFT_ZTIMEOUT | SFT_SIGWINCH)
+
 error_def(ERR_STACKUNDERFLO);
 error_def(ERR_TPQUIT);
 
@@ -89,19 +92,21 @@ void op_unwind(void)
 	if (gv_namenaked_state == NAMENAKED_ININTERRUPT) {
 		/* We have finished executing a stack frame inside an interrupt. But we may not be returning to normal code, because
 		 * interrupts can nest. First verify that this is the outermost interrupt. */
-		boolean_t frame_is_interrupt = frame_pointer->type & (SFT_ZSTEP_ACT | SFT_ZBRK_ACT | SFT_ZTRAP | SFT_DEV_ACT);
+		boolean_t frame_is_interrupt = frame_pointer->type & INTERRUPT_FRAME_TYPES;
 		boolean_t nested_interrupt = false;
 		stack_frame *current_frame = frame_pointer;
 		while (!nested_interrupt && NULL != current_frame->old_frame_pointer) {
 			current_frame = current_frame->old_frame_pointer;
-			nested_interrupt |= current_frame->type & (SFT_ZSTEP_ACT | SFT_ZBRK_ACT | SFT_ZTRAP | SFT_DEV_ACT);
+			nested_interrupt |= current_frame->type & INTERRUPT_FRAME_TYPES;
 		}
 		if (frame_is_interrupt && !nested_interrupt)
 		{	/* At this point we know at compile time the code that is executing.
 			 * But we do not know the state of $REFERENCE.
 			 * Refrain from optimizing until we see a GVNAME that resets it to a known state.
+			 * This is the one place that changes the state from NAMENAKED_ININTERRUPT to another state (see
+			 * "SET_GV_NAMENAKED_STATE" in op.h, which never does), so set the state directly.
 			 */
-			SET_GV_NAMENAKED_STATE(NAMENAKED_UNKNOWNREFERENCE);
+			gv_namenaked_state = NAMENAKED_UNKNOWNREFERENCE;
 		}
 	}
 	DBGEHND_ONLY(prevfp = frame_pointer);

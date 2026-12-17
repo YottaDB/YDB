@@ -802,6 +802,12 @@ int tp_restart(int newlevel, boolean_t handle_errors_internally)
 		assert(NULL != tf->orig_key);
 		if (NULL != gv_currkey)
 			COPY_KEY(gv_currkey, tf->orig_key);
+		/* The restart restores "gv_currkey" but not the local variables that the TSTART does not name, so a reference
+		 * that the compiler optimized relative to the reference at the TSTART could reuse a subscript that came from a
+		 * local variable with a different value now. So disable the naked reference optimization until the next
+		 * "op_gvname()".
+		 */
+		SET_GV_NAMENAKED_STATE(NAMENAKED_UNKNOWNREFERENCE);
 		DBG_CHECK_GVTARGET_GVCURRKEY_IN_SYNC(CHECK_CSA_TRUE);
 		assert(-1 != tf->extnam_str.len);
 		len = tf->extnam_str.len;

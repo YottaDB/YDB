@@ -517,6 +517,10 @@ void	op_view(int numarg, mval *keyword, ...)
 			size = extnam_str.len;		/* internal use of op_gvname should not disturb extended reference */
 			op_gvname(VARLSTCNT(1) parmblk.value);
 			extnam_str.len = size;
+			/* "op_gvname()" changed "gv_currkey" to ^name, which the compiler cannot see, so disable the naked
+			 * reference optimization until the next "op_gvname()".
+			 */
+			SET_GV_NAMENAKED_STATE(NAMENAKED_UNKNOWNREFERENCE);
 			gvnh_reg = TREF(gd_targ_gvnh_reg);						/* Set up by op_gvname */
 			arg = (numarg > 1) ? va_arg(var, mval *) : NULL;
 			if (NULL != arg)

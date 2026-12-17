@@ -43,24 +43,18 @@
 
 GBLREF int gv_namenaked_state;
 
+/* Changes "gv_namenaked_state" to NEWSTATE, except that it never changes the state from NAMENAKED_ININTERRUPT to another
+ * state, as code that runs inside an interrupt handler (for example a new stack frame or an "op_gvname()") must not turn the
+ * optimization back on while the handler still runs. The one change from NAMENAKED_ININTERRUPT to another state is in
+ * "op_unwind()", which sets the state directly when the outermost interrupt frame ends.
+ */
 #define	SET_GV_NAMENAKED_STATE(NEWSTATE)								\
-{													\
-	if (NAMENAKED_UNKNOWNREFERENCE == NEWSTATE)							\
-	{	/* Note also that this invocation can happen inside interrupt code in which case	\
-		 * we should not touch the runtime flag as that needs to stay set to the interrupt	\
-		 * state (NAMENAKED_ININTERRUPT) until the outermost interrupt frame exits.		\
-		 */											\
-		if (NAMENAKED_LEGAL == gv_namenaked_state)						\
-			gv_namenaked_state = NAMENAKED_UNKNOWNREFERENCE;				\
-	} else if (NAMENAKED_ININTERRUPT == NEWSTATE)							\
-		gv_namenaked_state = NAMENAKED_ININTERRUPT;						\
-	else												\
-	{												\
-		assert(NEWSTATE == NAMENAKED_LEGAL);							\
-		if (NAMENAKED_UNKNOWNREFERENCE == gv_namenaked_state)					\
-			gv_namenaked_state = NAMENAKED_LEGAL;						\
-	}												\
-}
+MBSTART {												\
+	assert((NAMENAKED_LEGAL == (NEWSTATE)) || (NAMENAKED_ININTERRUPT == (NEWSTATE))			\
+		|| (NAMENAKED_UNKNOWNREFERENCE == (NEWSTATE)));						\
+	if ((NAMENAKED_ININTERRUPT == (NEWSTATE)) || (NAMENAKED_ININTERRUPT != gv_namenaked_state))	\
+		gv_namenaked_state = (NEWSTATE);							\
+} MBEND
 
 void	op_add(mval *u, mval *v, mval *s);
 void	add_mvals(mval *u, mval *v, int subtraction, mval *result);	/* function defined in op_add.c */

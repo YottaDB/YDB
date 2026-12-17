@@ -498,6 +498,8 @@ static boolean_t gv_dataflow(triple *curtrip, DEBUG_ONLY_COMMA(boolean_t *oc_see
 	case OC_SETFNRETIN2ALS:	/* set *a=$$^b */
 	case OC_KILLALIAS:	/* kill *a */
 	case OC_KILLALIASALL:	/* kill * */
+	case OC_ZYDECODE:	/* zydecode a=json */
+	case OC_ZYENCODE:	/* zyencode a=b */
 		if (dollar_reference->has_lvn_subscript)
 		{	/* Internal reference has at least one local variable subscript (excluding the final subscript).
 			 * In that case, it is possible that local variable is being modified by the OC_STO etc. opcode.
