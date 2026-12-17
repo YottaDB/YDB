@@ -527,10 +527,12 @@ void recvpool_init(recvpool_user pool_user, boolean_t gtmrecv_startup)
 		recvpool.upd_proc_local->upd_proc_shutdown = NO_SHUTDOWN;
 		recvpool.upd_proc_local->upd_proc_shutdown_time = -1;
 		recvpool.upd_proc_local->upd_proc_pid = 0;
+		recvpool.upd_proc_local->upd_proc_pstarttime = 0;
 		recvpool.upd_proc_local->upd_proc_pid_prev = 0;
 		recvpool.upd_proc_local->read_jnl_seqno = 0;
 		recvpool.upd_proc_local->read = 0;
 		recvpool.gtmrecv_local->recv_serv_pid = process_id;
+		recvpool.gtmrecv_local->recv_serv_pstarttime = 0;	/* the receiver server sets this when it sets the pid */
 		assert((NULL != jnlpool) && (NULL != jnlpool->jnlpool_ctl));
 		if ((NULL != jnlpool) && (NULL != jnlpool->jnlpool_ctl))
 			jnlpool->jnlpool_ctl->gtmrecv_pid = process_id;

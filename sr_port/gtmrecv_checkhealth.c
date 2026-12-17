@@ -3,6 +3,9 @@
  * Copyright (c) 2001-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
+ * Copyright (c) 2026 YottaDB LLC and/or its subsidiaries.	*
+ * All rights reserved.						*
+ *								*
  *	This source code contains the intellectual property	*
  *	of its copyright holder(s), and is made available	*
  *	under a license.  If you do not know the terms of	*
@@ -80,7 +83,7 @@ int is_recv_srv_alive(void)
 int gtmrecv_checkhealth(void)
 {
 	int			rcv_status, upd_status, helper_status, save_errno;
-	uint4			gtmrecv_pid, updproc_pid, updproc_pid_prev, helper_pid;
+	uint4			gtmrecv_pid, updproc_pid, updproc_pid_prev, helper_pid, helper_pstarttime;
 	boolean_t		helper_alive;
 	upd_helper_ctl_ptr_t	upd_helper_ctl;
 	upd_helper_entry_ptr_t	helper, helper_top;
@@ -157,10 +160,11 @@ int gtmrecv_checkhealth(void)
 		upd_helper_ctl = recvpool.upd_helper_ctl;
 		for (helper = upd_helper_ctl->helper_list, helper_top = helper + MAX_UPD_HELPERS; helper < helper_top; helper++)
 		{
-			if (0 != (helper_pid = helper->helper_pid_prev))
+			GET_PID_AND_PSTARTTIME(helper->helper_pid_prev, helper->helper_pstarttime, helper_pid, helper_pstarttime);
+			if (0 != helper_pid)
 			{
 				helper_type = (recvpool_user)helper->helper_type;
-				helper_alive = is_proc_alive(helper_pid, 0);
+				helper_alive = is_proc_alive(helper_pid, helper_pstarttime);
 				if (helper_alive && 0 == helper->helper_pid) /* process has vacated its slot, but the rcvr hasn't */
 					helper_alive = FALSE;          /* salvaged it yet. Unix zombies are alive,* er, half dead */
 				helper_status = (SRV_ALIVE == helper_status && helper_alive) ? SRV_ALIVE : SRV_DEAD;

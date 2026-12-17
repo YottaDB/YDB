@@ -3,7 +3,7 @@
  * Copyright (c) 2006-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2017-2020 YottaDB LLC and/or its subsidiaries. *
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries. *
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -72,7 +72,8 @@ error_def(ERR_SYSCALL);
 
 int gtmrecv_endupd(void)
 {
-	pid_t 		savepid;
+	pid_t 		savepid = 0;
+	uint4		savepstarttime;
 	int		exit_status, status, save_errno;
 	pid_t		waitpid_res;
 
@@ -84,9 +85,12 @@ int gtmrecv_endupd(void)
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(8) ERR_SYSCALL, 5,
 			LEN_AND_LIT("pthread_cond_signal"), CALLFROM, status, 0);
 	/* Wait for update process to shut down */
-	while((SHUTDOWN == (exit_status = recvpool.upd_proc_local->upd_proc_shutdown))
-		&& (0 < (savepid = (pid_t)recvpool.upd_proc_local->upd_proc_pid)) && is_proc_alive(savepid, 0))
+	while (SHUTDOWN == (exit_status = recvpool.upd_proc_local->upd_proc_shutdown))
 	{
+		GET_PID_AND_PSTARTTIME(recvpool.upd_proc_local->upd_proc_pid, recvpool.upd_proc_local->upd_proc_pstarttime,
+					savepid, savepstarttime);
+		if ((0 == savepid) || !is_proc_alive(savepid, savepstarttime))
+			break;
 		SHORT_SLEEP(GTMRECV_WAIT_FOR_UPD_SHUTDOWN);
 		WAITPID(savepid, &exit_status, WNOHANG, waitpid_res); /* Release defunct update process if dead */
 	}

@@ -6190,8 +6190,8 @@ Init
 	Set gtmtypfldindx("gtm_trigger_parms","ztvalue_changed")=8
 	;
 	Set gtmtypes("gtmrecv_local_struct")="struct"
-	Set gtmtypes("gtmrecv_local_struct",0)=41
-	Set gtmtypes("gtmrecv_local_struct","len")=1288
+	Set gtmtypes("gtmrecv_local_struct",0)=42
+	Set gtmtypes("gtmrecv_local_struct","len")=1296
 	Set gtmtypes("gtmrecv_local_struct",1,"name")="gtmrecv_local_struct.recv_serv_pid"
 	Set gtmtypes("gtmrecv_local_struct",1,"off")=0
 	Set gtmtypes("gtmrecv_local_struct",1,"len")=4
@@ -6398,6 +6398,11 @@ Init
 	Set gtmtypes("gtmrecv_local_struct",41,"len")=4
 	Set gtmtypes("gtmrecv_local_struct",41,"type")="uint32_t"
 	Set gtmtypfldindx("gtmrecv_local_struct","remote_lms_group.creator_pid")=41
+	Set gtmtypes("gtmrecv_local_struct",42,"name")="gtmrecv_local_struct.recv_serv_pstarttime"
+	Set gtmtypes("gtmrecv_local_struct",42,"off")=1288
+	Set gtmtypes("gtmrecv_local_struct",42,"len")=4
+	Set gtmtypes("gtmrecv_local_struct",42,"type")="uint32_t"
+	Set gtmtypfldindx("gtmrecv_local_struct","recv_serv_pstarttime")=42
 	;
 	Set gtmtypes("gtmrecv_options_t")="struct"
 	Set gtmtypes("gtmrecv_options_t",0)=32
@@ -45623,8 +45628,8 @@ Init
 	Set gtmtypfldindx("unix_file_info","fn")=3
 	;
 	Set gtmtypes("upd_helper_ctl_struct")="struct"
-	Set gtmtypes("upd_helper_ctl_struct",0)=18
-	Set gtmtypes("upd_helper_ctl_struct","len")=2088
+	Set gtmtypes("upd_helper_ctl_struct",0)=19
+	Set gtmtypes("upd_helper_ctl_struct","len")=2600
 	Set gtmtypes("upd_helper_ctl_struct",1,"name")="upd_helper_ctl_struct.pre_read_lock"
 	Set gtmtypes("upd_helper_ctl_struct",1,"off")=0
 	Set gtmtypes("upd_helper_ctl_struct",1,"len")=8
@@ -45692,7 +45697,7 @@ Init
 	Set gtmtypfldindx("upd_helper_ctl_struct","reap_helpers")=13
 	Set gtmtypes("upd_helper_ctl_struct",14,"name")="upd_helper_ctl_struct.helper_list"
 	Set gtmtypes("upd_helper_ctl_struct",14,"off")=36
-	Set gtmtypes("upd_helper_ctl_struct",14,"len")=2048
+	Set gtmtypes("upd_helper_ctl_struct",14,"len")=2560
 	Set gtmtypes("upd_helper_ctl_struct",14,"type")="upd_helper_entry_struct"
 	Set gtmtypfldindx("upd_helper_ctl_struct","helper_list")=14
 	Set gtmtypes("upd_helper_ctl_struct",14,"dim")=128
@@ -45716,10 +45721,15 @@ Init
 	Set gtmtypes("upd_helper_ctl_struct",18,"len")=4
 	Set gtmtypes("upd_helper_ctl_struct",18,"type")="uint32_t"
 	Set gtmtypfldindx("upd_helper_ctl_struct","helper_list[0].helper_shutdown")=18
+	Set gtmtypes("upd_helper_ctl_struct",19,"name")="upd_helper_ctl_struct.helper_list[0].helper_pstarttime"
+	Set gtmtypes("upd_helper_ctl_struct",19,"off")=52
+	Set gtmtypes("upd_helper_ctl_struct",19,"len")=4
+	Set gtmtypes("upd_helper_ctl_struct",19,"type")="uint32_t"
+	Set gtmtypfldindx("upd_helper_ctl_struct","helper_list[0].helper_pstarttime")=19
 	;
 	Set gtmtypes("upd_helper_entry_struct")="struct"
-	Set gtmtypes("upd_helper_entry_struct",0)=4
-	Set gtmtypes("upd_helper_entry_struct","len")=16
+	Set gtmtypes("upd_helper_entry_struct",0)=5
+	Set gtmtypes("upd_helper_entry_struct","len")=20
 	Set gtmtypes("upd_helper_entry_struct",1,"name")="upd_helper_entry_struct.helper_pid"
 	Set gtmtypes("upd_helper_entry_struct",1,"off")=0
 	Set gtmtypes("upd_helper_entry_struct",1,"len")=4
@@ -45740,9 +45750,14 @@ Init
 	Set gtmtypes("upd_helper_entry_struct",4,"len")=4
 	Set gtmtypes("upd_helper_entry_struct",4,"type")="uint32_t"
 	Set gtmtypfldindx("upd_helper_entry_struct","helper_shutdown")=4
+	Set gtmtypes("upd_helper_entry_struct",5,"name")="upd_helper_entry_struct.helper_pstarttime"
+	Set gtmtypes("upd_helper_entry_struct",5,"off")=16
+	Set gtmtypes("upd_helper_entry_struct",5,"len")=4
+	Set gtmtypes("upd_helper_entry_struct",5,"type")="uint32_t"
+	Set gtmtypfldindx("upd_helper_entry_struct","helper_pstarttime")=5
 	;
 	Set gtmtypes("upd_proc_local_struct")="struct"
-	Set gtmtypes("upd_proc_local_struct",0)=12
+	Set gtmtypes("upd_proc_local_struct",0)=13
 	Set gtmtypes("upd_proc_local_struct","len")=312
 	Set gtmtypes("upd_proc_local_struct",1,"name")="upd_proc_local_struct.upd_proc_pid"
 	Set gtmtypes("upd_proc_local_struct",1,"off")=0
@@ -45804,6 +45819,11 @@ Init
 	Set gtmtypes("upd_proc_local_struct",12,"len")=4
 	Set gtmtypes("upd_proc_local_struct",12,"type")="uint32_t"
 	Set gtmtypfldindx("upd_proc_local_struct","onln_rlbk_flg")=12
+	Set gtmtypes("upd_proc_local_struct",13,"name")="upd_proc_local_struct.upd_proc_pstarttime"
+	Set gtmtypes("upd_proc_local_struct",13,"off")=308
+	Set gtmtypes("upd_proc_local_struct",13,"len")=4
+	Set gtmtypes("upd_proc_local_struct",13,"type")="uint32_t"
+	Set gtmtypfldindx("upd_proc_local_struct","upd_proc_pstarttime")=13
 	;
 	Set gtmtypes("urx_addr")="struct"
 	Set gtmtypes("urx_addr",0)=2

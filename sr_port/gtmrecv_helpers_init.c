@@ -3,7 +3,7 @@
  * Copyright (c) 2005-2021 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2023 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -117,7 +117,8 @@ static int helper_init(upd_helper_entry_ptr_t helper, recvpool_user helper_type)
 	if (0 == helper_pid)
 	{	/* helper */
 		getjobnum();
-		helper->helper_pid_prev = process_id; /* identify owner of slot */
+		/* identify owner of slot */
+		SET_PID_AND_PSTARTTIME(helper->helper_pid_prev, helper->helper_pstarttime, process_id);
 		if (WBTEST_ENABLED(WBTEST_BADEXEC_HELPER_PROCESS))
 			STRCPY(helper_cmd, "ersatz");
 		if (-1 == EXECL(helper_cmd, helper_cmd, UPDHELPER_CMD_ARG1, UPDHELPER_CMD_ARG2,

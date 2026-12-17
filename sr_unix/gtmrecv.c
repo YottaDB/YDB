@@ -475,7 +475,7 @@ int gtmrecv(void)
 	if (-1 == setsid())
 		RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_RECVPOOLSETUP, 0, ERR_TEXT, 2,
 			RTS_ERROR_LITERAL("Receiver server error in setsid"), errno);
-	gtmrecv_local->recv_serv_pid = process_id;
+	SET_PID_AND_PSTARTTIME(gtmrecv_local->recv_serv_pid, gtmrecv_local->recv_serv_pstarttime, process_id);
 	assert((NULL != jnlpool) && (NULL != jnlpool->jnlpool_ctl));
 	jnlpool->jnlpool_ctl->gtmrecv_pid = process_id;
 	gtmrecv_local->listen_port = gtmrecv_options.listen_port;

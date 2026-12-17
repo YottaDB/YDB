@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2021 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2023 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -214,7 +214,7 @@ int gtmrecv_upd_proc_init(boolean_t fresh_start)
 		recvpool.upd_proc_local->upd_proc_pid_prev = recvpool.upd_proc_local->upd_proc_pid;
 	else
 		recvpool.upd_proc_local->upd_proc_pid_prev = upd_pid;
-	recvpool.upd_proc_local->upd_proc_pid = upd_pid;
+	SET_PID_AND_PSTARTTIME(recvpool.upd_proc_local->upd_proc_pid, recvpool.upd_proc_local->upd_proc_pstarttime, upd_pid);
 	/* Receiver Server; wait for the update process to startup */
 	REPL_DPRINT2("Waiting for update process %d to startup\n", upd_pid);
 	while (get_sem_info(RECV, UPD_PROC_COUNT_SEM, SEM_INFO_VAL) == 0 && is_proc_alive(upd_pid, 0))

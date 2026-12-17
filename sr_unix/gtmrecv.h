@@ -3,7 +3,7 @@
  * Copyright (c) 2006-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2020 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2020-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -202,6 +202,7 @@ typedef struct
 	char		log_file[MAX_FN_LEN + 1];
 	volatile uint4	onln_rlbk_flg;		/* Set to TRUE every time update process sees an online rollback. Set to FALSE ONLY
 						 * by receiver server */
+	uint4		upd_proc_pstarttime;	/* Start time of update process "upd_proc_pid". See SET_PID_AND_PSTARTTIME */
 } upd_proc_local_struct;
 
 /*
@@ -244,6 +245,7 @@ typedef struct
 	seq_num		updresync_jnl_seqno;	/* "jnl_seqno" member of instance file header from -UPDATERESYNC=<INSTFILE> */
 	repl_inst_uuid	remote_lms_group;	/* "lms_group_info" member of remote instance file header.
 						 * Initialized only if the receiving instance is a supplementary root primary. */
+	uint4		recv_serv_pstarttime;	/* Start time of receiver server "recv_serv_pid". See SET_PID_AND_PSTARTTIME */
 } gtmrecv_local_struct;
 
 #ifdef VMS
@@ -267,6 +269,7 @@ typedef struct
 	uint4		helper_pid_prev;/* Copy of helper_pid, used to recognize helpers that are now gone and salvage entries */
 	uint4		helper_type;	/* READER or WRITER */
 	volatile uint4	helper_shutdown;/* used to communicate to the helpers to shut down */
+	uint4		helper_pstarttime;	/* Start time of helper "helper_pid_prev". See SET_PID_AND_PSTARTTIME */
 } upd_helper_entry_struct;
 
 typedef struct
@@ -281,6 +284,45 @@ typedef struct
 	uint4			reap_helpers;		/* receiver to salvage slots vacated by dead helpers */
 	upd_helper_entry_struct	helper_list[MAX_UPD_HELPERS];	/* helper information */
 } upd_helper_ctl_struct;
+
+/* The receiver server, update process and helpers store their pid in the receive pool along with their start time (from
+ * "getpstart()"), so that a process that waits for one of them to exit does not wait for an unrelated process that the OS
+ * has given the same pid. The fields are read without a lock. So SET_PID_AND_PSTARTTIME sets the start time to 0 (not known)
+ * while the pid changes, and GET_PID_AND_PSTARTTIME reads the start time before and after the pid, and reads both again if the
+ * start time changed in between. A change of the pid in between always sets the start time to 0 first, so the start time and
+ * the pid that GET_PID_AND_PSTARTTIME returns are those of the same process, unless the start time is 0 or the pid is 0.
+ */
+#define	SET_PID_AND_PSTARTTIME(PID_FIELD, PSTARTTIME_FIELD, PID)	\
+MBSTART {								\
+	PSTARTTIME_FIELD = 0;						\
+	SHM_WRITE_MEMORY_BARRIER;					\
+	PID_FIELD = PID;						\
+	SHM_WRITE_MEMORY_BARRIER;					\
+	PSTARTTIME_FIELD = getpstart(PID);				\
+} MBEND
+
+#define	GET_PID_AND_PSTARTTIME(PID_FIELD, PSTARTTIME_FIELD, PID, PSTARTTIME)	\
+MBSTART {									\
+	do									\
+	{									\
+		PSTARTTIME = *(volatile uint4 *)&PSTARTTIME_FIELD;		\
+		SHM_READ_MEMORY_BARRIER;					\
+		PID = *(volatile uint4 *)&PID_FIELD;				\
+		/* The "while" below reads the start time again. Without this	\
+		 * barrier, the CPU could do that read before the read of the	\
+		 * pid, and miss a change of the pid in between, which		\
+		 * SET_PID_AND_PSTARTTIME always starts with a change of the	\
+		 * start time to 0. The macro would then return the pid of a	\
+		 * process that just started with the start time of the		\
+		 * process that had the slot before, so "is_proc_alive()"	\
+		 * would report the running process as ended. For example,	\
+		 * MUPIP REPLICATE -RECEIVER -SHUTDOWN could stop waiting for	\
+		 * a process that still runs, or CHECKHEALTH could report the	\
+		 * process as not alive.					\
+		 */								\
+		SHM_READ_MEMORY_BARRIER;					\
+	} while (PSTARTTIME != *(volatile uint4 *)&PSTARTTIME_FIELD);		\
+} MBEND
 
 /*
  * Receive pool shared memory layout -

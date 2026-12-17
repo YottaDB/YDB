@@ -3,7 +3,7 @@
  * Copyright (c) 2006-2024 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2020 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -67,7 +67,7 @@ error_def(ERR_TEXT);
 
 int gtmrecv_shutdown(boolean_t auto_shutdown, int exit_status)
 {
-	uint4           savepid;
+	uint4           savepid = 0, savepstarttime;
 	boolean_t       shut_upd_too = FALSE, was_crit;
 	int             status, save_errno;
 	unix_db_info	*udi;
@@ -127,10 +127,14 @@ int gtmrecv_shutdown(boolean_t auto_shutdown, int exit_status)
 			return ABNORMAL_SHUTDOWN;
 		}
 		repl_inst_ftok_sem_release();
-		while((SHUTDOWN == (exit_status = recvpool.gtmrecv_local->shutdown))
-				&& (0 < (savepid = recvpool.gtmrecv_local->recv_serv_pid))
-				&& is_proc_alive(savepid, 0))
+		while (SHUTDOWN == (exit_status = recvpool.gtmrecv_local->shutdown))
+		{
+			GET_PID_AND_PSTARTTIME(recvpool.gtmrecv_local->recv_serv_pid, recvpool.gtmrecv_local->recv_serv_pstarttime,
+						savepid, savepstarttime);
+			if ((0 == savepid) || !is_proc_alive(savepid, savepstarttime))
+				break;
 			SHORT_SLEEP(GTMRECV_WAIT_FOR_SHUTDOWN);
+		}
 		if (SHUTDOWN == exit_status)
 		{
 			if (0 == savepid) /* No Receiver Process */
