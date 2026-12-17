@@ -119,6 +119,9 @@ GBLREF boolean_t		blocksig_initialized;
  */
 STATICDEF sigset_t		readline_wait_sigmask;
 
+/* How long "readline_getc" waits for the rest of a multi-byte key if an out-of-band event is pending */
+#define	READLINE_MIDCMD_WAIT_MSEC	2000
+
 /* Call readline() from "readline_read_mval" with signals blocked. "readline_getc" lets signals in while readline waits for input
  * (see the comment there). Signals stay blocked for the rest of readline() because readline does not expect a signal there. For
  * example, a signal that interrupts the write() of the prompt makes readline lose the prompt, as readline does not write the
@@ -443,12 +446,20 @@ boolean_t create_readline_file(char * readline_file) {
  * ESC [ A) or for the type-ahead that "rl_insert" batches up. What readline knows at those points is in local variables
  * of readline functions that a siglongjmp() would discard, so no siglongjmp() is allowed there. A signal handler that runs
  * then only records its out-of-band event, which the next read of the first key of a command acts upon.
+ *
+ * The middle of a command can last until the user types another key e.g. in a Ctrl-R search or after the ESC key. So if an
+ * out-of-band event is pending there, return EOF, which is what "rl_getc" also returns for an interrupted read in the middle
+ * of a command. Readline then abandons the command, keeps the line, and reads the first key of the next command. For events
+ * after which the line can still be completed, first wait READLINE_MIDCMD_WAIT_MSEC for the rest of a multi-byte key, so
+ * that an event between two bytes of the key does not lose the key.
  */
 int readline_getc(FILE *stream)
 {
 	struct pollfd	poll_fd;
 	int		status;
 	boolean_t	read_cmd;
+	int8		now, deadline;
+	struct timespec	ts, wait_time;
 
 	read_cmd = (0 != (RL_STATE_READCMD & *vrl_readline_state));
 	if (read_cmd)
@@ -468,9 +479,29 @@ int readline_getc(FILE *stream)
 	 */
 	poll_fd.fd = fileno(stream);
 	poll_fd.events = POLLIN;
+	deadline = 0;
 	do
 	{
-		status = ppoll(&poll_fd, 1, NULL, &readline_wait_sigmask);
+		if (read_cmd || !outofband)
+		{
+			status = ppoll(&poll_fd, 1, NULL, &readline_wait_sigmask);
+			continue;
+		}
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		now = ((int8)ts.tv_sec * MILLISECS_IN_SEC) + (ts.tv_nsec / NANOSECS_IN_MSEC);
+		if (0 == deadline)
+			deadline = now + (((deferred_signal == outofband) || (ctrlc == outofband) || (sighup == outofband))
+						? 0 : READLINE_MIDCMD_WAIT_MSEC);
+		wait_time.tv_sec = (now < deadline) ? ((deadline - now) / MILLISECS_IN_SEC) : 0;
+		wait_time.tv_nsec = (now < deadline) ? (((deadline - now) % MILLISECS_IN_SEC) * NANOSECS_IN_MSEC) : 0;
+		status = ppoll(&poll_fd, 1, &wait_time, &readline_wait_sigmask);
+		/* Return EOF when the wait ends without input: either ppoll() timed out (0 == status), or a signal
+		 * interrupted a wait that had no time left ("now" is taken before the ppoll(), so "now >= deadline" means
+		 * the wait had a 0 timeout). A signal that interrupts the wait before the deadline loops to wait for the
+		 * time that is left.
+		 */
+		if ((0 == status) || ((-1 == status) && (EINTR == errno) && (now >= deadline)))
+			return EOF;
 	} while ((-1 == status) && (EINTR == errno));
 	readline_catch_signal = FALSE;
 	return frl_getc(stream);	/* does not wait if the above wait found input; handles end-of-file and errors */
