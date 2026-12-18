@@ -61,21 +61,30 @@ error_def(ERR_REC2BIG);
 
 /* The global variable destination of ZYENCODE gets one node per chunk of the JSON string, with the chunk number as an added
  * subscript. "gv_currkey" has the destination key, which fits in the region (op_gvname() checked that), but the key with the
- * added subscript might not. Add the number of the last chunk (whose subscript is the longest) to "gv_currkey" and return 0
- * if that key fits in the region, after restoring "gv_currkey" to the destination key. If that key does not fit, return its
- * length and leave the chunk number in "gv_currkey", for the caller to issue GVSUBOFLOW for that key.
+ * added subscript might not. Add the chunk number whose subscript is the longest to "gv_currkey" and return 0 if that key
+ * fits in the region, after restoring "gv_currkey" to the destination key. If that key does not fit, return its length and
+ * leave the chunk number in "gv_currkey", for the caller to issue GVSUBOFLOW for that key.
  */
 STATICFNDEF int zyencode_chunk_key_too_long(unsigned long length, int rec_size)
 {
 	int		key_end, key_len;
 	unsigned char	buff[MAX_NUM_SIZE];
+	unsigned long	chunk;
 	mval		tmp_mval;
 
 	assert(0 < length);	/* yed_encode_json() returns a JSON object, which is at least "{}" */
 	key_end = gv_currkey->end;
+	chunk = (length + rec_size - 1) / rec_size;	/* the last chunk number */
+	/* A numeric subscript does not store trailing zero digits, so the subscript of the last chunk number is not the longest
+	 * if that number ends in 0 (for example, 120 is stored as 12, and its subscript is shorter than that of 119). The chunk
+	 * number before such a last chunk number ends in 9, and has as many digits as any chunk number up to the last one, so
+	 * check that one instead.
+	 */
+	if (0 == (chunk % 10))
+		chunk--;
 	tmp_mval.mvtype = MV_STR;
 	tmp_mval.str.addr = (char *)buff;
-	tmp_mval.str.len = SNPRINTF(tmp_mval.str.addr, MAX_NUM_SIZE, "%lu", (length + rec_size - 1) / rec_size);
+	tmp_mval.str.len = SNPRINTF(tmp_mval.str.addr, MAX_NUM_SIZE, "%lu", chunk);
 	mval2subsc(&tmp_mval, gv_currkey, gv_cur_region->std_null_coll);
 	key_len = gv_currkey->end + 1;
 	if (key_len > gv_cur_region->max_key_size)
