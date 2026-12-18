@@ -23,6 +23,8 @@
 #include "dlopen_handle_array.h"
 #include "namelook.h"
 #include "deferred_events_queue.h"
+#include "real_len.h"		/* for COPY_DLLERR_MSG() */
+#include "fgncal.h"		/* for COPY_DLLERR_MSG() */
 
 GBLREF	volatile int4		outofband;
 GBLREF	zydecode_glvn_ptr	dglvnp;
@@ -675,12 +677,12 @@ void yed_object_decref(json_t *json)
 void yed_dl_load(char *ydb_caller_fn)
 {
 	void	*handle;
-	char	err_msg[YDB_MAX_ERRORMSG];
+	char	*err_str, err_msg[YDB_MAX_ERRORMSG];
 
 	handle = dlopen("libjansson.so", RTLD_LAZY);
 	if (NULL == handle)
 	{
-		strncpy(err_msg, dlerror(), YDB_MAX_ERRORMSG);
+		COPY_DLLERR_MSG(err_str, err_msg);
 		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_JANSSONDLERROR, 4, LEN_AND_STR(err_msg), LEN_AND_STR(ydb_caller_fn));
 	}
 	dlopen_handle_array_add(handle);
@@ -691,7 +693,7 @@ void yed_dl_load(char *ydb_caller_fn)
 		YED_FNPTR = dlsym(handle, SYMBOL_NAME);								\
 		if (NULL == YED_FNPTR)										\
 		{												\
-			strncpy(err_msg, dlerror(), YDB_MAX_ERRORMSG);						\
+			COPY_DLLERR_MSG(err_str, err_msg);							\
 			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6)						\
 				ERR_JANSSONDLERROR, 4, LEN_AND_STR(err_msg), LEN_AND_STR(ydb_caller_fn));	\
 		}												\
