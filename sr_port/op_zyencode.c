@@ -220,7 +220,7 @@ void op_zyencode(void)
 	gd_binding		*chunk_map;
 	gvname_info		*gblp1, *gblp2;
 	int			key_len, rec_len;
-	int			key_end, dollardata_src, status, cnt_fmt = 0, cnt = 0, cnt_save, size = MAX_ZWR_KEY_SZ, rec_size;
+	int			key_end, dollardata_src, status, cnt_fmt = 0, cnt = 0, size = MAX_ZWR_KEY_SZ, rec_size;
 	unsigned long		chunk_cnt, length;
 	unsigned long long	len;
 	lv_val			*dst_lv, *lv, *base_lv, *orig_lv, *src_lv;
@@ -320,16 +320,15 @@ void op_zyencode(void)
 				while (*ptr++)
 					;	/* skip to start of next subscript */
 			}
-			cnt_save = cnt;
 			status = yed_encode_json(&variable, cnt, subscripts, format, &zyencode_json, TRUE);
+			for (int i = 0; i < cnt; i++)	/* only yed_encode_json() reads the subscripts */
+				YDB_FREE_BUFFER(&subscripts[i]);
 			gvname_env_restore(gblp1);
 			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
 			if (outofband && (YDB_OK != status))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{
-				for (int i = 0; i < cnt_save; i++)
-					YDB_FREE_BUFFER(&subscripts[i]);
 				POP_MV_STENT();	/* value */
 				zyencode_args = 0;	/* Must reset to zero to reuse zyencode */
 				ENCODE_DECODE_NESTED_RTS_ERROR(status, ERR_ZYENCODEINCOMPL);
@@ -350,8 +349,6 @@ void op_zyencode(void)
 				system_free(zyencode_json.address);
 				zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 				zyencode_json.length = 0;
-				for (int i = 0; i < cnt_save; i++)
-					YDB_FREE_BUFFER(&subscripts[i]);
 				POP_MV_STENT();	/* value */
 				zyencode_args = 0;	/* Must reset to zero to reuse zyencode */
 				if (0 != rec_len)
@@ -399,8 +396,6 @@ void op_zyencode(void)
 			system_free(zyencode_json.address);	/* free after we store the chunk number in op_gvput */
 			zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 			zyencode_json.length = 0;
-			for (int i = 0; i < cnt_save; i++)
-				YDB_FREE_BUFFER(&subscripts[i]);
 		} else
 		{	/*==================== ZYENCODE lvn1=^gvn2 =====================*/
 			assert(ARG1_IS_LCL(zyencode_args));
@@ -463,16 +458,15 @@ void op_zyencode(void)
 				while (*ptr++)
 					;	/* skip to start of next subscript */
 			}
-			cnt_save = cnt;
 			status = yed_encode_json(&variable, cnt, subscripts, format, &zyencode_json, TRUE);
+			for (int i = 0; i < cnt; i++)	/* only yed_encode_json() reads the subscripts */
+				YDB_FREE_BUFFER(&subscripts[i]);
 			gvname_env_restore(gblp2);	/* naked indicator is restored into gv_currkey */
 			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
 			if (outofband && (YDB_OK != status))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{
-				for (int i = 0; i < cnt_save; i++)
-					YDB_FREE_BUFFER(&subscripts[i]);
 				UNDO_ACTIVE_LV(actlv_op_zyencode2); /* kill "dst" and parents as applicable if $data(dst)=0 */
 				POP_MV_STENT();	/* subsc */
 				POP_MV_STENT();	/* value */
@@ -506,8 +500,6 @@ void op_zyencode(void)
 			system_free(zyencode_json.address);
 			zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 			zyencode_json.length = 0;
-			for (int i = 0; i < cnt_save; i++)
-				YDB_FREE_BUFFER(&subscripts[i]);
 			ENSURE_STP_FREE_SPACE(MAX_NUM_SIZE);
 			orig_lv->v.str.addr = (char *)stringpool.free;
 			orig_lv->v.str.len = SNPRINTF(orig_lv->v.str.addr, MAX_NUM_SIZE, "%d", --cnt);
@@ -587,6 +579,11 @@ void op_zyencode(void)
 				FIND_INDIRECT_SYMBOL_NAME(base_lv, buff, end_buff);
 			*end_buff = '\0';
 			YDB_STRING_TO_BUFFER((char *)buff, &variable);
+			/* MV_FORCE_STRD() of a numeric subscript needs up to MAX_NUM_SIZE bytes of the stringpool. Get that
+			 * space for all of them now, so that a garbage collection, and a STPCRIT error from it, cannot happen
+			 * after a subscript is allocated.
+			 */
+			ENSURE_STP_FREE_SPACE(cnt_fmt * MAX_NUM_SIZE);
 			for (cnt = cnt_fmt - 1; cnt >= 0; cnt--)
 			{
 				node = nodep[cnt];
@@ -598,15 +595,14 @@ void op_zyencode(void)
 				memcpy(subscripts[cnt_fmt - 1 - cnt].buf_addr, temp_mv.str.addr, temp_mv.str.len);
 				/* we have now copied the subscript for yed_encode_json() */
 			}
-			cnt_save = cnt_fmt;
 			status = yed_encode_json(&variable, cnt_fmt, subscripts, format, &zyencode_json, TRUE);
+			for (int i = 0; i < cnt_fmt; i++)	/* only yed_encode_json() reads the subscripts */
+				YDB_FREE_BUFFER(&subscripts[i]);
 			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
 			if (outofband && (YDB_OK != status))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{
-				for (int i = 0; i < cnt_save; i++)
-					YDB_FREE_BUFFER(&subscripts[i]);
 				UNDO_ACTIVE_LV(actlv_op_zyencode2); /* kill "dst" and parents as applicable if $data(dst)=0 */
 				POP_MV_STENT();	/* subsc */
 				POP_MV_STENT();	/* value */
@@ -639,8 +635,6 @@ void op_zyencode(void)
 			system_free(zyencode_json.address);
 			zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 			zyencode_json.length = 0;
-			for (int i = 0; i < cnt_save; i++)
-				YDB_FREE_BUFFER(&subscripts[i]);
 			ENSURE_STP_FREE_SPACE(MAX_NUM_SIZE);
 			orig_lv->v.str.addr = (char *)stringpool.free;
 			orig_lv->v.str.len = SNPRINTF(orig_lv->v.str.addr, MAX_NUM_SIZE, "%d", --cnt);
@@ -698,6 +692,11 @@ void op_zyencode(void)
 				FIND_INDIRECT_SYMBOL_NAME(base_lv, buff, end_buff);
 			*end_buff = '\0';
 			YDB_STRING_TO_BUFFER((char *)buff, &variable);
+			/* MV_FORCE_STRD() of a numeric subscript needs up to MAX_NUM_SIZE bytes of the stringpool. Get that
+			 * space for all of them now, so that a garbage collection, and a STPCRIT error from it, cannot happen
+			 * after a subscript is allocated.
+			 */
+			ENSURE_STP_FREE_SPACE(cnt_fmt * MAX_NUM_SIZE);
 			for (cnt = cnt_fmt - 1; cnt >= 0; cnt--)
 			{
 				node = nodep[cnt];
@@ -709,15 +708,14 @@ void op_zyencode(void)
 				memcpy(subscripts[cnt_fmt - 1 - cnt].buf_addr, temp_mv.str.addr, temp_mv.str.len);
 				/* we have now copied the subscript for yed_encode_json() */
 			}
-			cnt_save = cnt_fmt;
 			status = yed_encode_json(&variable, cnt_fmt, subscripts, format, &zyencode_json, TRUE);
+			for (int i = 0; i < cnt_fmt; i++)	/* only yed_encode_json() reads the subscripts */
+				YDB_FREE_BUFFER(&subscripts[i]);
 			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
 			if (outofband && (YDB_OK != status))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{
-				for (int i = 0; i < cnt_save; i++)
-					YDB_FREE_BUFFER(&subscripts[i]);
 				POP_MV_STENT();	/* value */
 				zyencode_args = 0;	/* Must reset to zero to reuse zyencode */
 				ENCODE_DECODE_NESTED_RTS_ERROR(status, ERR_ZYENCODEINCOMPL);
@@ -738,8 +736,6 @@ void op_zyencode(void)
 				system_free(zyencode_json.address);
 				zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 				zyencode_json.length = 0;
-				for (int i = 0; i < cnt_save; i++)
-					YDB_FREE_BUFFER(&subscripts[i]);
 				POP_MV_STENT();	/* value */
 				zyencode_args = 0;	/* Must reset to zero to reuse zyencode */
 				if (0 != rec_len)
@@ -787,8 +783,6 @@ void op_zyencode(void)
 			system_free(zyencode_json.address);	/* free after we store the chunk number in op_gvput */
 			zyencode_json.address = NULL;	/* Need to set NULL to ensure no double free() can happen */
 			zyencode_json.length = 0;
-			for (int i = 0; i < cnt_save; i++)
-				YDB_FREE_BUFFER(&subscripts[i]);
 		}
 	}
 	POP_MV_STENT();	/* value */
