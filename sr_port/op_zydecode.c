@@ -249,16 +249,6 @@ void op_zydecode(void)
 				FIND_INDIRECT_SYMBOL_NAME(base_lv, name_buff, end_buff);
 			*end_buff = '\0';	/* make sure it's NUL-terminated for YDB_STRING_TO_BUFFER */
 			YDB_STRING_TO_BUFFER((char *)name_buff, &variable);
-			for (cnt = cnt_fmt - 1; cnt >= 0; cnt--)
-			{
-				node = nodep[cnt];
-				/* Get node key into "temp_mv" depending on the structure type of "node" */
-				LV_NODE_GET_KEY(node, &temp_mv);
-				MV_FORCE_STRD(&temp_mv);
-				YDB_MALLOC_BUFFER(&subscripts[cnt_fmt - 1 - cnt], temp_mv.str.len);
-				subscripts[cnt_fmt - 1 - cnt].len_used = temp_mv.str.len;
-				memcpy(subscripts[cnt_fmt - 1 - cnt].buf_addr, temp_mv.str.addr, temp_mv.str.len);
-			}
 			op_gvget(value);
 			/* Note assignment - there must be at least one JSON node */
 			if ((0 == value->str.len) || (1 > (cnt = MV_FORCE_INTD(value))))
@@ -326,6 +316,17 @@ void op_zydecode(void)
 					sgnl_gvundef();	/* Issue GVUNDEF error */
 				}
 			}
+			/* Copy the target's subscripts only now, as an error while reading the JSON would leak them */
+			for (cnt = cnt_fmt - 1; cnt >= 0; cnt--)
+			{
+				node = nodep[cnt];
+				/* Get node key into "temp_mv" depending on the structure type of "node" */
+				LV_NODE_GET_KEY(node, &temp_mv);
+				MV_FORCE_STRD(&temp_mv);
+				YDB_MALLOC_BUFFER(&subscripts[cnt_fmt - 1 - cnt], temp_mv.str.len);
+				subscripts[cnt_fmt - 1 - cnt].len_used = temp_mv.str.len;
+				memcpy(subscripts[cnt_fmt - 1 - cnt].buf_addr, temp_mv.str.addr, temp_mv.str.len);
+			}
 			zydecode_json.length = json_size;
 			status = yed_decode_json(&variable, cnt_fmt, subscripts, format, &zydecode_json, TRUE);
 			/* free() is not used because of realloc() use which gtm_malloc() does not support */
@@ -384,16 +385,6 @@ void op_zydecode(void)
 				FIND_INDIRECT_SYMBOL_NAME(base_lv, name_buff, end_buff);
 			*end_buff = '\0';	/* make sure it's NUL-terminated for YDB_STRING_TO_BUFFER */
 			YDB_STRING_TO_BUFFER((char *)name_buff, &variable);
-			for (cnt = cnt_fmt - 1; cnt >= 0; cnt--)
-			{
-				node = nodep[cnt];
-				/* Get node key into "temp_mv" depending on the structure type of "node" */
-				LV_NODE_GET_KEY(node, &temp_mv);
-				MV_FORCE_STRD(&temp_mv);
-				YDB_MALLOC_BUFFER(&subscripts[cnt_fmt - 1 - cnt], temp_mv.str.len);
-				subscripts[cnt_fmt - 1 - cnt].len_used = temp_mv.str.len;
-				memcpy(subscripts[cnt_fmt - 1 - cnt].buf_addr, temp_mv.str.addr, temp_mv.str.len);
-			}
 			assert(dglvnp->lclp[IND2]);
 			lv = dglvnp->lclp[IND2];
 			is_base_var = LV_IS_BASE_VAR(lv);
@@ -462,6 +453,17 @@ void op_zydecode(void)
 					zydecode_args = 0;	/* Must reset to zero to reuse zydecode */
 					RTS_ERROR_CSA_ABT(CSA_ARG(NULL) VARLSTCNT(4) ERR_LVUNDEF, 2, end_buff - err_buff, err_buff);
 				}
+			}
+			/* Copy the target's subscripts only now, as an error while reading the JSON would leak them */
+			for (cnt = cnt_fmt - 1; cnt >= 0; cnt--)
+			{
+				node = nodep[cnt];
+				/* Get node key into "temp_mv" depending on the structure type of "node" */
+				LV_NODE_GET_KEY(node, &temp_mv);
+				MV_FORCE_STRD(&temp_mv);
+				YDB_MALLOC_BUFFER(&subscripts[cnt_fmt - 1 - cnt], temp_mv.str.len);
+				subscripts[cnt_fmt - 1 - cnt].len_used = temp_mv.str.len;
+				memcpy(subscripts[cnt_fmt - 1 - cnt].buf_addr, temp_mv.str.addr, temp_mv.str.len);
 			}
 			zydecode_json.length = json_size;
 			status = yed_decode_json(&variable, cnt_fmt, subscripts, format, &zydecode_json, TRUE);
