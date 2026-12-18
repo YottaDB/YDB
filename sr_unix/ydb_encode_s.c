@@ -66,6 +66,11 @@ STATICDEF	int		yed_subs_over;	/* Subscript buffers with room for more than YED_S
 STATICDEF	char		*yed_value_pool = NULL;
 
 STATICDEF	boolean_t	yed_full_precision;	/* Write reals with YED_MAX_PRECISION; see yed_encode_json() */
+/* The Jansson tree that yed_encode_json() builds. It is a static and not a local so that the error_encountered block in
+ * yed_encode_json() can free the tree after an error. yed_encode_json() sets the tree after the setjmp() in
+ * ESTABLISH_NORET, and C leaves a local that changed after a setjmp() indeterminate after the longjmp() of an error.
+ */
+STATICDEF	json_t		*yed_encode_tree;
 
 #define	YED_DUMP_SIZE	4096	/* Size of the buffer that yed_dump_append() starts the JSON in */
 
@@ -87,6 +92,7 @@ STATICFNDCL	inline int		yed_data(const ydb_buffer_t *varname, int subs_used, con
 STATICFNDCL	inline int		yed_get(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
 						ydb_buffer_t *value);
 STATICFNDCL	void			yed_value_room(unsigned int len) __attribute__ ((noinline));
+STATICFNDCL	inline void		yed_free_tree(void);
 STATICFNDCL	void			yed_gvundef(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray)
 						__attribute__ ((noinline));
 STATICFNDCL	inline int		yed_node_next(const ydb_buffer_t *varname, int subs_used, const ydb_buffer_t *subsarray,
@@ -161,19 +167,19 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 	boolean_t	error_encountered;
 	unsigned int	data_value;
 	int		encode_svn_index, status = YDB_OK, next_subs_used, i;
-	json_t		*jansson_object = NULL;
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
 	YED_INIT(LYDB_RTN_ENCODE, m_command);	/* Note: macro could return in case of errors */
 	assert(!yed_encode_running);	/* yed_encode_json() sets it to TRUE, and should never be nested */
+	assert(NULL == yed_encode_tree);	/* Each return below frees it */
 	ESTABLISH_NORET(ydb_simpleapi_ch, error_encountered);
 	if (error_encountered)
 	{
 		system_free(errmsg);
 		errmsg = NULL;
 		yed_trim_subs();
-		yed_object_decref(jansson_object);
+		yed_free_tree();
 		yed_encode_running = FALSE;
 		REVERT;
 		YED_DONE(m_command);
@@ -237,23 +243,23 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 		(YDB_OK == (status = yed_node_next(varname, subs_used, subsarray, &next_subs_used, next_subsarray))) &&
 		yed_array_test(varname, subs_used + 1, next_subsarray, &status))
 	{
-		jansson_object = yed_new_array();
-		status = yed_encode_array(varname, subs_used, subsarray, jansson_object, NULL, NULL);
+		yed_encode_tree = yed_new_array();
+		status = yed_encode_array(varname, subs_used, subsarray, yed_encode_tree, NULL, NULL);
 	}
 	else if (YDB_OK == status)
 	{
-		jansson_object = yed_new_object();
-		status = yed_encode_object(varname, subs_used, subsarray, data_value, jansson_object, NULL, NULL);
+		yed_encode_tree = yed_new_object();
+		status = yed_encode_object(varname, subs_used, subsarray, data_value, yed_encode_tree, NULL, NULL);
 		if (JSON_ARRAY == status)
 		{	/* The node's value is $char(0)_"[]", so it is an array, not an object: an empty one if it has no
 			 * nodes under it
 			 */
-			yed_object_decref(jansson_object);
-			jansson_object = yed_new_array();
+			yed_free_tree();
+			yed_encode_tree = yed_new_array();
 			if (YDB_DATA_VALUE_NODESC == data_value)
 				status = YDB_OK;
 			else
-				status = yed_encode_array(varname, subs_used, subsarray, jansson_object, NULL, NULL);
+				status = yed_encode_array(varname, subs_used, subsarray, yed_encode_tree, NULL, NULL);
 		}
 	}
 	yed_trim_subs();
@@ -269,7 +275,7 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 					LEN_AND_STR(errmsg), LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_ENCODE)));
 				break;
 			default:
-				yed_object_decref(jansson_object);
+				yed_free_tree();
 				yed_encode_running = FALSE;
 				REVERT;
 				break;
@@ -299,7 +305,7 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 		/* Jansson ignores what yed_dump_append() returns for the key of an object, and goes on without the key,
 		 * so failed_size, and not only what json_dump_callback() returns, shows that the JSON is not whole
 		 */
-		if ((0 != yed_dump_json(jansson_object, yed_dump_append, &dump,
+		if ((0 != yed_dump_json(yed_encode_tree, yed_dump_append, &dump,
 				JSON_REAL_PRECISION(yed_full_precision ? YED_MAX_PRECISION : YED_PRECISION)))
 			|| (0 != dump.failed_size))
 		{
@@ -329,7 +335,7 @@ int yed_encode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 	if (yed_full_precision)
 		ret_value->length = yed_shorten_reals(ret_value->address);
 	assert(strlen(ret_value->address) == ret_value->length);
-	yed_object_decref(jansson_object);
+	yed_free_tree();
 	yed_encode_running = FALSE;
 	REVERT;
 	assert(ENCODE_DECODE_IS_CALLER);	/* The last SimpleAPI call made ydb_encode_s() active again */
@@ -421,6 +427,13 @@ STATICFNDEF __attribute__ ((noinline)) void yed_gvundef(const ydb_buffer_t *varn
 	SETUP_GENERIC_ERROR_2PARMS(ERR_GVUNDEF, STRLEN(node), node);
 	system_free(node);
 	SET_ERRSTR_FROM_ZSTATUS_IF_NOT_NULL(TREF(stapi_errstr));
+}
+
+/* Frees the Jansson tree */
+STATICFNDEF inline void yed_free_tree(void)
+{
+	yed_object_decref(yed_encode_tree);
+	yed_encode_tree = NULL;
 }
 
 /*
