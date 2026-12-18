@@ -232,7 +232,8 @@ void op_zyencode(void)
 			cnt_save = cnt;
 			status = yed_encode_json(&variable, cnt, subscripts, format, &zyencode_json, TRUE);
 			gvname_env_restore(gblp1);
-			if (outofband)
+			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
+			if (outofband && (YDB_OK != status))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{
@@ -354,7 +355,8 @@ void op_zyencode(void)
 			cnt_save = cnt;
 			status = yed_encode_json(&variable, cnt, subscripts, format, &zyencode_json, TRUE);
 			gvname_env_restore(gblp2);	/* naked indicator is restored into gv_currkey */
-			if (outofband)
+			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
+			if (outofband && (YDB_OK != status))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{
@@ -487,7 +489,8 @@ void op_zyencode(void)
 			}
 			cnt_save = cnt_fmt;
 			status = yed_encode_json(&variable, cnt_fmt, subscripts, format, &zyencode_json, TRUE);
-			if (outofband)
+			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
+			if (outofband && (YDB_OK != status))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{
@@ -597,7 +600,8 @@ void op_zyencode(void)
 			}
 			cnt_save = cnt_fmt;
 			status = yed_encode_json(&variable, cnt_fmt, subscripts, format, &zyencode_json, TRUE);
-			if (outofband)
+			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
+			if (outofband && (YDB_OK != status))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{
