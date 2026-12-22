@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2022 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved. *
  *								*
- * Copyright (c) 2017-2025 YottaDB LLC and/or its subsidiaries. *
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries. *
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -378,3 +378,12 @@ XFER(xf_zyencode, op_zyencode),
 XFER(xf_zyencode_arg, op_zyencode_arg),
 XFER(xf_indzyencode, opp_indzyencode),
 XFER(xf_indzyencode2, op_indzyencode2),
+XFER(xf_getindx1, op_getindx1),
+XFER(xf_getindx2, op_getindx2),
+XFER(xf_getindx3, op_getindx3),
+XFER(xf_putindx1, op_putindx1),
+XFER(xf_putindx2, op_putindx2),
+XFER(xf_putindx3, op_putindx3),
+XFER(xf_srchindx1, op_srchindx1),
+XFER(xf_srchindx2, op_srchindx2),
+XFER(xf_srchindx3, op_srchindx3),

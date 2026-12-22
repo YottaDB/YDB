@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2020 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2017-2025 YottaDB LLC and/or its subsidiaries. *
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries. *
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -628,6 +628,15 @@ void	op_zshow(mval *func, int type, lv_val *lvn, int level);
 lv_val   *op_getindx(UNIX_ONLY_COMMA(int argcnt) lv_val *start, ...);
 lv_val   *op_putindx(UNIX_ONLY_COMMA(int argcnt) lv_val *start, ...);
 lv_val   *op_srchindx(UNIX_ONLY_COMMA(int argcnt_arg) lv_val *lv, ...);
+lv_val   *op_getindx1(int argcnt, lv_val *start, mval *key1);
+lv_val   *op_getindx2(int argcnt, lv_val *start, mval *key1, mval *key2);
+lv_val   *op_getindx3(int argcnt, lv_val *start, mval *key1, mval *key2, mval *key3);
+lv_val   *op_putindx1(int argcnt, lv_val *start, mval *key1);
+lv_val   *op_putindx2(int argcnt, lv_val *start, mval *key1, mval *key2);
+lv_val   *op_putindx3(int argcnt, lv_val *start, mval *key1, mval *key2, mval *key3);
+lv_val   *op_srchindx1(int argcnt, lv_val *lv, mval *key1);
+lv_val   *op_srchindx2(int argcnt, lv_val *lv, mval *key1, mval *key2);
+lv_val   *op_srchindx3(int argcnt, lv_val *lv, mval *key1, mval *key2, mval *key3);
 lv_val   *op_m_srchindx(UNIX_ONLY_COMMA(int4 count) lv_val *lvarg, ...);
 
 /* Function Prototypes for local variables functions of merge, zydecode, and zyencode */

@@ -1309,3 +1309,30 @@ OC_INDZYENCODE:		pushab	val.1
 			jsb	xfer.xf_indzyencode
 OC_INDZYENCODE2:	pushab	val.1
 			calls	#1,xfer.xf_indzyencode2
+OC_GETINDX1:		irepab	val.2
+			calls	val.1,xfer.xf_getindx1
+			movl	r0,addr.0
+OC_GETINDX2:		irepab	val.2
+			calls	val.1,xfer.xf_getindx2
+			movl	r0,addr.0
+OC_GETINDX3:		irepab	val.2
+			calls	val.1,xfer.xf_getindx3
+			movl	r0,addr.0
+OC_PUTINDX1:		irepab	val.2
+			calls	val.1,xfer.xf_putindx1
+			movl	r0,addr.0
+OC_PUTINDX2:		irepab	val.2
+			calls	val.1,xfer.xf_putindx2
+			movl	r0,addr.0
+OC_PUTINDX3:		irepab	val.2
+			calls	val.1,xfer.xf_putindx3
+			movl	r0,addr.0
+OC_SRCHINDX1:		irepab	val.2
+			calls	val.1,xfer.xf_srchindx1
+			movl	r0,addr.0
+OC_SRCHINDX2:		irepab	val.2
+			calls	val.1,xfer.xf_srchindx2
+			movl	r0,addr.0
+OC_SRCHINDX3:		irepab	val.2
+			calls	val.1,xfer.xf_srchindx3
+			movl	r0,addr.0

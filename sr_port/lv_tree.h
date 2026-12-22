@@ -3,7 +3,7 @@
  * Copyright (c) 2011-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2017-2022 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -159,6 +159,148 @@ typedef struct lvTreeStruct
 #define TREE_KEY_SUBSCR_IS_CANONICAL(A_MVTYPE)		(A_MVTYPE & MV_CANONICAL)
 #define TREE_KEY_SUBSCR_SET_MV_CANONICAL_BIT(A_MVAL)	(A_MVAL)->mvtype |= MV_CANONICAL
 #define TREE_KEY_SUBSCR_RESET_MV_CANONICAL_BIT(A_MVAL)	(A_MVAL)->mvtype &= MV_CANONICAL_OFF
+
+/* The AVL tree height up to which "lvAvlTreeFastLookup()" searches a tree (a tree of this height has at most 15 nodes) */
+#define	LV_FAST_LOOKUP_MAX_HEIGHT	4
+
+/* TRUE if "lvAvlTreeFastLookup()" treats a subscript of this mvtype as an integer. Note that MV_INT can also be set in a string
+ * that is not a canonical number (e.g. "abc" after its numeric value 0 has been computed), in which case MV_NUM_APPROX is set.
+ */
+#define	LV_FAST_LOOKUP_KEY_IS_INT(MVTYPE)	(((MVTYPE) & MV_INT) && ((MVTYPE) & MV_NM) && !((MVTYPE) & MV_NUM_APPROX))
+
+/* TRUE if "lvAvlTreeFastLookup()" handles a subscript of this mvtype as a string. That is a non-empty string, other than
+ * $ZYSQLNULL, whose first byte is greater than '9'. A canonical number starts with a digit, '-' or '.', all of which are '9'
+ * or less, so such a string is not a canonical number and needs no "val_iscan()" call.
+ */
+#define	LV_FAST_LOOKUP_KEY_IS_STR(KEY)											\
+	((MV_STR == ((KEY)->mvtype & (MV_STR | MV_SQLNULL))) && (KEY)->str.len && ('9' < *(unsigned char *)(KEY)->str.addr))
+
+/* Callers check this before they call "lvAvlTreeFastLookup()", so that a reference which that function does not handle costs
+ * only these checks. HAVE_COLL is TRUE if there is a local collation, in which case a string subscript has to be transformed.
+ */
+#define	LV_FAST_LOOKUP_OK(LVT, KEY, HAVE_COLL)										\
+	((LV_FAST_LOOKUP_MAX_HEIGHT >= (LVT)->avl_height)								\
+		&& (LV_FAST_LOOKUP_KEY_IS_INT((KEY)->mvtype) || (!(HAVE_COLL) && LV_FAST_LOOKUP_KEY_IS_STR(KEY))))
+
+/* Looks up the subscript "key" in the small tree "lvt" (caller has checked LV_FAST_LOOKUP_OK), for the benefit of M code
+ * that uses a local variable with a few subscripts like a structure (for example x("name"), x("type") and x("type","len")).
+ * Such code alternates between a few nodes of a tree, so the "lastLookup" clue that "lvAvlTreeLookupStr()" etc. try first
+ * keeps missing, and each reference pays for a "val_iscan()" call (for a string computed at run time), the comparisons with
+ * the clue, the search from the root and a "memcmp()" call for each node on the way.
+ *
+ * Returns FALSE if the search reaches a node that this function does not handle (a "key" stored as an integer (MV_INT) is
+ * compared only with numbers stored as integers and with strings, not with other numbers). The caller then goes through the
+ * regular lookup.
+ * Returns TRUE if this function did the lookup. "*lookupNode" is then the node (NULL if "key" is not in the tree), and
+ * "*lookupParent" is what "lvAvlTreeLookupStr()" etc. return in their parameter of the same name.
+ *
+ * The search is the same as the search from the root of the tree in "lvAvlTreeLookupInt()" and "lvAvlTreeLookupStr()". In
+ * particular it sets "descent_dir" of each node on the way and the "lastLookup" clue of "lvt" in the same way, since
+ * "lvAvlTreeNodeInsert()", "lvAvlTreeNodeDelete()" and a later lookup that uses the clue rely on those. The differences are
+ *   a) Of the clue, only the node last looked up is tried first (not the range of keys under that node).
+ *   b) Two strings are compared by the first byte before a "memcmp()" call (see LV_AVL_TREE_STRKEY_CMP).
+ */
+static inline boolean_t lvAvlTreeFastLookup(lvTree *lvt, mval *key, lvTreeNode **lookupNode, lvTreeNode **lookupParent)
+											__attribute__ ((always_inline));
+static inline boolean_t lvAvlTreeFastLookup(lvTree *lvt, mval *key, lvTreeNode **lookupNode, lvTreeNode **lookupParent)
+{
+	lvTreeNode	*node, *nextNode, *parent, *lastNodeMin, *lastNodeMax, **nodePtr;
+	unsigned int	node_mvtype;
+	int		cmp, key_len, node_len, key_m1;
+	unsigned char	*key_addr, key_byte1;
+	boolean_t	key_is_int;
+
+	key_is_int = LV_FAST_LOOKUP_KEY_IS_INT(key->mvtype);
+	assert(LV_FAST_LOOKUP_MAX_HEIGHT >= lvt->avl_height);
+	assert(key_is_int || LV_FAST_LOOKUP_KEY_IS_STR(key));
+	key_m1 = key->m[1];					/* used only if "key_is_int" is TRUE */
+	key_len = key->str.len;					/* used only if "key_is_int" is FALSE */
+	key_addr = (unsigned char *)key->str.addr;		/* used only if "key_is_int" is FALSE */
+	key_byte1 = key_is_int ? 0 : *key_addr;
+	/* First see if "key" is the node that was last looked up. If so, like the regular lookup, return it right away. */
+	if (NULL != (node = lvt->lastLookup.lastNodeLookedUp))
+	{
+		node_mvtype = node->key_mvtype;
+		if (key_is_int ? ((node_mvtype & MV_INT) && (key_m1 == ((lvTreeNodeNum *)node)->key_m0))
+				: (!TREE_KEY_SUBSCR_IS_CANONICAL(node_mvtype) && !(node_mvtype & MV_SQLNULL)
+					&& (key_len == node->key_len) && (key_byte1 == *(unsigned char *)node->key_addr)
+					&& ((1 == key_len) || (0 == memcmp(key_addr + 1, node->key_addr + 1, key_len - 1)))))
+		{
+			*lookupNode = node;
+			return TRUE;	/* "*lookupParent" need not be set since the node exists */
+		}
+	}
+	node = lvt->avl_root;
+	if (NULL == node)
+	{	/* Empty tree. Same as the regular lookup, which leaves the clue (already NULL) untouched in this case. */
+		assert(NULL == lvt->lastLookup.lastNodeLookedUp);
+		*lookupNode = NULL;
+		*lookupParent = NULL;
+		return TRUE;
+	}
+	parent = node;
+	lastNodeMin = (lvTreeNode *)NULL;	/* the minimum possible key under "clue" is initially -INFINITY */
+	lastNodeMax = (lvTreeNode *)NULL;	/* the maximum possible key under "clue" is initially +INFINITY */
+	for ( ; ; )
+	{
+		node_mvtype = node->key_mvtype;
+		if (key_is_int)
+		{
+			if (node_mvtype & MV_INT)
+				cmp = key_m1 - ((lvTreeNodeNum *)node)->key_m0;
+			else if (TREE_KEY_SUBSCR_IS_CANONICAL(node_mvtype))
+			{	/* "node" is a number that is not stored as an integer. Let the regular lookup do the
+				 * comparison. This search has changed "descent_dir" of the nodes above "node", so the clue,
+				 * which relies on the "descent_dir" of the nodes above the clue node, is no longer usable.
+				 * Reset the clue so the regular lookup searches from the root.
+				 */
+				lvt->lastLookup.lastNodeLookedUp = NULL;
+				return FALSE;
+			} else
+				cmp = -1;	/* "key" is a number and "node" is a string. Numbers sort before strings. */
+		} else if (TREE_KEY_SUBSCR_IS_CANONICAL(node_mvtype))
+			cmp = 1;	/* "key" is a string and "node" is a number */
+		else if (node_mvtype & MV_SQLNULL)
+			cmp = -1;	/* $ZYSQLNULL sorts after all strings */
+		else if (0 == (node_len = node->key_len))
+			cmp = 1;	/* "node" is the empty string */
+		else if (0 == (cmp = (int)key_byte1 - (int)*(unsigned char *)node->key_addr))
+		{
+			if ((1 < key_len) && (1 < node_len))
+				cmp = memcmp(key_addr + 1, node->key_addr + 1, ((key_len < node_len) ? key_len : node_len) - 1);
+			if (0 == cmp)
+				cmp = key_len - node_len;
+		}
+		if (0 == cmp)
+		{
+			lvt->lastLookup.lastNodeLookedUp = node;
+			break;
+		} else if (0 > cmp)
+		{
+			node->descent_dir = TREE_DESCEND_LEFT;
+			nodePtr = &lastNodeMax;
+			nextNode = node->avl_left;
+		} else
+		{
+			node->descent_dir = TREE_DESCEND_RIGHT;
+			nodePtr = &lastNodeMin;
+			nextNode = node->avl_right;
+		}
+		parent = node;
+		node = nextNode;
+		if (NULL == node)
+		{
+			lvt->lastLookup.lastNodeLookedUp = parent;
+			break;
+		}
+		*nodePtr = parent;
+	}
+	lvt->lastLookup.lastNodeMin = lastNodeMin;
+	lvt->lastLookup.lastNodeMax = lastNodeMax;
+	*lookupNode = node;
+	*lookupParent = parent;
+	return TRUE;
+}
 
 /* Macro to get numeric valued subscript in an lv node */
 #define	LV_NUM_NODE_GET_KEY(NODE, KEY)								\

@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2021 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2018-2024 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2018-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -72,6 +72,25 @@ void alloc_reg(void)
 		COMPDBG(PRINTF(" ************************ Triple Start **********************\n"););
 		COMPDBG(cdbg_dump_triple(x, 0););
 		opc = x->opcode;
+		if ((OC_GETINDX == opc) || (OC_PUTINDX == opc) || (OC_SRCHINDX == opc))
+		{	/* A reference to a subscripted local variable. If this has 1, 2 or 3 subscripts, generate a call to the
+			 * function for that number of subscripts (e.g. "op_getindx2()") as that is faster than the variadic
+			 * function (e.g. "op_getindx()"). This is done here, after the rest of the compiler (which checks for
+			 * OC_GETINDX etc. in many places) is done with the triple. The operands are the same in both cases.
+			 */
+			assert(TRIP_REF == x->operand[0].oprclass);
+			assert(OC_ILIT == x->operand[0].oprval.tref->opcode);
+			c = x->operand[0].oprval.tref->operand[0].oprval.ilit;	/* 1 + number of subscripts */
+			if ((2 <= c) && (4 >= c))
+			{
+				assert((OC_GETINDX2 == (OC_GETINDX1 + 1)) && (OC_GETINDX3 == (OC_GETINDX1 + 2)));
+				assert((OC_PUTINDX2 == (OC_PUTINDX1 + 1)) && (OC_PUTINDX3 == (OC_PUTINDX1 + 2)));
+				assert((OC_SRCHINDX2 == (OC_SRCHINDX1 + 1)) && (OC_SRCHINDX3 == (OC_SRCHINDX1 + 2)));
+				opc = ((OC_GETINDX == opc) ? OC_GETINDX1 : (OC_PUTINDX == opc) ? OC_PUTINDX1 : OC_SRCHINDX1)
+					+ (c - 2);
+				x->opcode = opc;
+			}
+		}
 		switch (opc)
 		{
 			case OC_NOOP:
