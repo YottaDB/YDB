@@ -4,7 +4,7 @@
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
 
  *								*
- * Copyright (c) 2017-2025 YottaDB LLC and/or its subsidiaries. *
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries. *
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -49,7 +49,18 @@ lv_val *lv_getslot(symval *sym)
 		sym->lv_flist = (lv_val *)lv->ptrs.free_ent.next_free;
 	} else
 	{
-		for (p = sym->lv_first_block; ; p = p->next)
+		/* Only the first block of the "sym->lv_first_block" linked list can have a slot that was never handed out.
+		 * That is because "lv_newblock()" adds a block at the start of the list ("symbinit()" adds the first block and
+		 * the code below adds a block only when the first block is full), and "numUsed" of a block counts the slots
+		 * handed out from the block, so it never decreases. A freed lv_val stays in its block but goes to
+		 * "sym->lv_flist" (see LV_FREESLOT), which the code above uses first, and "numUsed" of its block does not
+		 * change. So there is no need to search the blocks after the first one. If the first block is full, the loop
+		 * goes straight to adding a new block, and runs at most twice.
+		 * The exception is the symbol table of a trigger ("sym->trigr_symval"), which "REINIT_SYMVAL_BLK" in
+		 * "gtm_trigger.c" reuses for the next trigger invocation after it sets "numUsed" of every block to 0. Any block
+		 * of such a symbol table can have slots that were never handed out, so the loop goes through all its blocks.
+		 */
+		for (p = sym->lv_first_block; ; p = (sym->trigr_symval ? p->next : NULL))
 		{
 			if (NULL == p)
 			{
@@ -87,6 +98,7 @@ lv_val *lv_getslot(symval *sym)
 			 * (see YDB#1088 issue description for example). In that case, later allocations would get
 			 * maxed out at "128" and so the assert would fail. Hence the assert is commented out here.
 			 */
+			assert(sym->trigr_symval || (NULL == p->next) || (p->next->numUsed == p->next->numAlloc));
 		}
 	}
 	assert(lv);
@@ -107,8 +119,13 @@ lvTree *lvtree_getslot(symval *sym)
 		sym->lvtree_flist = (lvTree *)lvt->avl_root;
 	} else
 	{
+		/* Only the first block of the "sym->lvtree_first_block" linked list can have a slot that was never handed out,
+		 * for the same reasons as in "lv_getslot()" (a freed lvTree goes to "sym->lvtree_flist", see LVTREE_FREESLOT).
+		 * The loop goes through all the blocks of the symbol table of a trigger, as in "lv_getslot()", so that it stays
+		 * correct if "REINIT_SYMVAL_BLK" also sets "numUsed" of these blocks to 0, as GT.M V7.2-000 does.
+		 */
 		DEBUG_ONLY(numElems = MAXUINT4);	/* maximum value */
-		for (p = sym->lvtree_first_block; ; p = p->next)
+		for (p = sym->lvtree_first_block; ; p = (sym->trigr_symval ? p->next : NULL))
 		{
 			if (NULL == p)
 			{
@@ -129,6 +146,7 @@ lvTree *lvtree_getslot(symval *sym)
 			}
 			assert(numElems >= p->numAlloc);
 			DEBUG_ONLY(numElems = p->numAlloc);
+			assert(sym->trigr_symval || (NULL == p->next) || (p->next->numUsed == p->next->numAlloc));
 		}
 	}
 	assert(lvt);
@@ -148,8 +166,12 @@ lvTreeNode *lvtreenode_getslot(symval *sym)
 		sym->lvtreenode_flist = (lvTreeNode *)lv->sbs_child;
 	} else
 	{
+		/* Only the first block of the "sym->lvtreenode_first_block" linked list can have a slot that was never handed
+		 * out, except in the symbol table of a trigger, for the same reasons as in "lvtree_getslot()" (a freed
+		 * lvTreeNode goes to "sym->lvtreenode_flist", see LVTREENODE_FREESLOT).
+		 */
 		DEBUG_ONLY(numElems = MAXUINT4);	/* maximum value */
-		for (p = sym->lvtreenode_first_block; ; p = p->next)
+		for (p = sym->lvtreenode_first_block; ; p = (sym->trigr_symval ? p->next : NULL))
 		{
 			if (NULL == p)
 			{
@@ -170,6 +192,7 @@ lvTreeNode *lvtreenode_getslot(symval *sym)
 			}
 			assert(numElems >= p->numAlloc);
 			DEBUG_ONLY(numElems = p->numAlloc);
+			assert(sym->trigr_symval || (NULL == p->next) || (p->next->numUsed == p->next->numAlloc));
 		}
 	}
 	assert(lv);
