@@ -18,7 +18,7 @@
 
 #include "libyottadb_int.h"
 #include "ydb_encode_decode.h"
-#include "op_zyencode_zydecode.h"		/* for zydecode_glvn_ptr */
+#include "op_zyencode_zydecode.h"		/* for yed_decode_json() */
 #include "zyencode_zydecode_def.h"		/* for yed_done_after_zgoto() */
 #include "dlopen_handle_array.h"
 #include "namelook.h"
@@ -27,7 +27,6 @@
 #include "fgncal.h"		/* for COPY_DLLERR_MSG() */
 
 GBLREF	volatile int4		outofband;
-GBLREF	zydecode_glvn_ptr	dglvnp;
 GBLREF	ydb_buffer_t		zydecode_subs[];
 
 /* Jansson function pointers, set by yed_dl_load(), that ydb_encode_s.c also uses */
@@ -165,17 +164,14 @@ int yed_decode_json(const ydb_buffer_t *varname, int subs_used, const ydb_buffer
 	if (NULL == yed_decode_tree)
 		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_JANSSONINVALIDJSON, 4,
 			LEN_AND_STR(jansson_error.text), LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_DECODE)));
-	if (LYDB_VARREF_GLOBAL == decode_type)
-		if (m_command)	/* ZYDECODE: the command's global gives the key size */
-			key_size = dglvnp->gblp[0]->s_gv_cur_region->max_key_size;
-		else
-			key_size = MAX_KEY_SZ;
-	else
-		key_size = YDB_MAX_STR;
+	/* The limit for a global is the largest key size of any region, as the global directory can map each node to a
+	 * different region. ydb_set_s() checks each node against the key size of the region of the node.
+	 */
+	key_size = (LYDB_VARREF_GLOBAL == decode_type) ? MAX_KEY_SZ : YDB_MAX_STR;
 	/* No subscript is copied, as ydb_set_s() only reads them. Each of the caller's stays in its buffer, with its
 	 * own len_alloc, so ydb_set_s() checks it as it would in a call from the caller. Each JSON key stays in the
 	 * Jansson tree, and each array index is in a buffer of the yed_decode_array() call that writes it, and
-	 * len_alloc is the limit that yed_decode_object() and yed_decode_array() check those against.
+	 * len_alloc is the limit that yed_decode_object() checks each JSON key against.
 	 */
 	for (i = 0; YDB_MAX_SUBS > i; i++)
 	{
@@ -379,23 +375,12 @@ STATICFNDEF int yed_decode_array(const ydb_buffer_t *varname, int subs_used, ydb
 	for (size_t i = 0; i < array_size; i++)
 	{
 		cur_subs_used = subs_used;
-		/*
-		 * Write the index, which is this level's subscript, in this call's own buffer. An index longer than the
-		 * limit in len_alloc issues an error, as a JSON key does in yed_decode_object().
-		 *
-		 * The limit is YDB_MAX_STR bytes for a local and MAX_KEY_SZ for a global if not called by
-		 * op_zydecode(), both of which allow any index, as a size_t has at most MAX_DIGITS_IN_INT8 digits. For
-		 * a global, if called by op_zydecode(), it is only the region's key size, which can be as small as 3
-		 * bytes. The key also holds the global's name, the subscripts before this one, and a delimiter after
-		 * each, so ydb_set_s() usually issues GVSUBOFLOW for an earlier element before the index outgrows the
-		 * limit. But a key holds a number in about half as many bytes as it has digits, so with enough
-		 * elements, an index can still fit in the key and be over the limit.
+		/* Write the index, which is this level's subscript, in this call's own buffer. The limit in len_alloc,
+		 * YDB_MAX_STR bytes for a local and MAX_KEY_SZ for a global, allows any index, as a size_t has at most
+		 * MAX_DIGITS_IN_INT8 digits.
 		 */
 		len = (int)(i2ascl((uchar_ptr_t)subscript, i) - (uchar_ptr_t)subscript);
-		if (subsarray[cur_subs_used].len_alloc < len)
-			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_PARAMINVALID, 4,
-				LEN_AND_LIT("buf_addr is too small for at least 1 array index in JSON input"),
-				LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_DECODE)));
+		assert(subsarray[cur_subs_used].len_alloc >= len);
 		subsarray[cur_subs_used].buf_addr = subscript;
 		subsarray[cur_subs_used].len_used = len;
 		cur_subs_used++;
@@ -437,28 +422,25 @@ STATICFNDEF int yed_decode_string(const ydb_buffer_t *varname, int subs_used, yd
 	const char	*value;
 	ydb_buffer_t	value_buffer = {0};
 	boolean_t	prefix = FALSE;
-	int		record_size;
 	size_t		value_len;
 	char		number[MAX_NUM_SIZE];
 
 	value = yed_get_string_value(jansson_object);
 	assert(NULL != value);	/* This function should only be called if jansson_object was previously confirmed to be a string */
 	value_len = strlen(value);
-	if ((LYDB_VARREF_GLOBAL == decode_type) && yed_m_command)	/* yed_m_command is TRUE if called by op_zydecode() */
-		record_size = dglvnp->gblp[0]->s_gv_cur_region->max_rec_size;
-	else
-		record_size = YDB_MAX_STR;
-	/* Store the length in len_used, an unsigned int, only once it is known to fit in a record. A JSON string that
-	 * is a canonical number needs one more byte, for the NUL prefix that keeps it a string.
+	/* Store the length in len_used, an unsigned int, only once the length is known to fit in a string. A JSON string
+	 * that is a canonical number needs one more byte, for the NUL prefix that keeps the value a string. The limit is
+	 * YDB_MAX_STR for a global too, as the global directory can map each node to a different region. ydb_set_s()
+	 * checks each value against the record size of the region of the node.
 	 */
-	if ((size_t)record_size >= value_len)
+	if ((size_t)YDB_MAX_STR >= value_len)
 	{
 		value_buffer.len_used = (unsigned int)value_len;
 		value_buffer.len_alloc = value_buffer.len_used + 1;	/* Add 1 for the NUL */
 		value_buffer.buf_addr = (char *)value;
 		prefix = yed_is_canonical(value_buffer);
 	}
-	if ((size_t)record_size < (value_len + prefix))
+	if ((size_t)YDB_MAX_STR < (value_len + prefix))
 		rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERR_PARAMINVALID, 4,
 			LEN_AND_LIT("Size for string value is > max string size in JSON input"),
 			LEN_AND_STR(LYDBRTNNAME(LYDB_RTN_DECODE)));
