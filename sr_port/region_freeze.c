@@ -494,14 +494,13 @@ freeze_status region_freeze_post(gd_region *region)
 	if (csa->needs_post_freeze_flushsync)
 	{
 		/* we can't wcs_flu() until donotflush_dbjnl != TRUE because another process
-		 * like online rollback might be fooling with things, previously this
-		 * was not checked, and wcs_flu() would assert out on donotflush_dbjnl.
-		 * The assert below warns us in dbg something is iffy, if we are in pro
-		 * and we still don't see FALSE on donotflush_dbjnl,
-		 * we call wcs_flu() regardless, which the previous code did too.*/
+		 * like online rollback might be fooling with things. An online rollback can keep
+		 * donotflush_dbjnl set for longer than this loop waits, so if we still don't see
+		 * FALSE on donotflush_dbjnl, we call wcs_flu() regardless. wcs_flu() then waits for
+		 * crit, which the online rollback holds until the online rollback clears donotflush_dbjnl.
+		 */
 		while (TRUE == csa->nl->donotflush_dbjnl)
 		{
-			assert(1000 > slp_cnt);
 			if (1000 <= slp_cnt)
 				break;
 			if (!(slp_cnt % 100))

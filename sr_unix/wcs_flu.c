@@ -344,7 +344,6 @@ boolean_t wcs_flu(uint4 options)
 	 * gds_rundown in which case process_exiting will be TRUE anyways
 	 */
 	assert(!jgbl.onlnrlbk || csa->hold_onto_crit || process_exiting);
-	assert(mupip_jnl_recover || !csa->nl->donotflush_dbjnl);
 	assert(!csa->hold_onto_crit || csa->now_crit);
 	assert((0 == memcmp(csd->label, GDS_LABEL, GDS_LABEL_SZ - 1))
 		|| (0 == memcmp(csd->label, V6_GDS_LABEL, GDS_LABEL_SZ - 1)));
@@ -383,6 +382,12 @@ boolean_t wcs_flu(uint4 options)
 			}
 		}
 	}
+	/* ONLINE ROLLBACK sets and clears "cnl->donotflush_dbjnl" only while holding crit, so check the flag only
+	 * now that we hold crit. Checking the flag before "grab_crit_encr_cycle_sync" could see an ONLINE ROLLBACK
+	 * that started after the caller checked the flag (e.g. "region_freeze_post") and that clears the flag before
+	 * we get crit.
+	 */
+	assert(mupip_jnl_recover || !cnl->donotflush_dbjnl);
 	if (!FREEZE_LATCH_HELD(csa))
 	{
 		if (!was_crit && (options & WCSFLU_RET_IF_OFRZ) && FROZEN_CHILLED(csa))
