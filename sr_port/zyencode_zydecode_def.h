@@ -16,6 +16,7 @@
 #include "t_retry.h"
 #include "tp_restart.h"
 #include "libyottadb.h"
+#include "util.h"		/* for OUT_BUFF_SIZE */
 
 #define ARG1_LCL 1
 #define ARG1_GBL 2
@@ -144,15 +145,15 @@ MBSTART {															\
 #define ENCODE_DECODE_NESTED_RTS_ERROR(STATUS, ERRCODE)										\
 {																\
 	unsigned long long	len1, len2;											\
-	char			*zs1, *zs2, *zs3, *zs4, zstatus[YDB_MAX_ERRORMSG + 160], error_str[YDB_MAX_ERRORMSG];		\
+	char			*zs1, *zs2, *zs3, *zs4, zstatus[2 * OUT_BUFF_SIZE], error_str[YDB_MAX_ERRORMSG];		\
 																\
 	GBLREF	unsigned char	t_fail_hist[CDB_MAX_TRIES];									\
 	GBLREF	size_t		gtmMallocErrorSize;										\
 	GBLREF	unsigned char	*gtmMallocErrorCallerid;									\
 	GBLREF	int		tprestart_state;										\
 																\
-	/* YDB_MAX_ERRORMSG is not quite large enough for YDB_ERR_GVSUBOFLOW */							\
-	ydb_zstatus(zstatus, YDB_MAX_ERRORMSG + 160);										\
+	/* $ZSTATUS can be up to 2 * OUT_BUFF_SIZE bytes (set_zstatus()), as with a GVSUBOFLOW of a long key */			\
+	ydb_zstatus(zstatus, SIZEOF(zstatus));											\
 																\
 	/* STATUS codes other than YDB_TP_RESTART are negative, we need positive for rts_error_csa(), hence -STATUS below */	\
 	switch(STATUS)														\
@@ -170,12 +171,112 @@ MBSTART {															\
 				INVOKE_RESTART;											\
 			break;													\
 		case YDB_ERR_GVSUBOFLOW:											\
-			/* NOTE: This might need to change if the ERR_GVSUBOFLOW format changes */				\
-			zs1 = strstr(zstatus, "YDB-I-GVIS, ");									\
+		case YDB_ERR_REC2BIG:												\
+			/* NOTE: This might need to change if the ERR_GVSUBOFLOW, ERR_REC2BIG or ERR_GVIS format changes */	\
+			/* we need to get at the dynamic data represented by !UL, !UL, and !AD, and at the global variable	\
+			 * of the GVIS after the error, to stack the errors correctly						\
+			 */													\
+			zs1 = (YDB_ERR_REC2BIG == STATUS) ? "-E-REC2BIG, " : "-E-GVSUBOFLOW, ";	/* the message */		\
+			zs1 = strstr(zstatus, zs1);										\
 			if (NULL == zs1)											\
 				break;												\
-			zs1 += 12;												\
-			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(8) ERRCODE, 0, -STATUS, 0, ERR_GVIS, 2, LEN_AND_STR(zs1));	\
+			zs1 = strstr(zs1, " (");										\
+			if (NULL == zs1)											\
+				break;												\
+			len1 = STRTOU64L(zs1 + 2, NULL, 10);	/* the length */						\
+			zs1 = strstr(zs1 + 2, "maximum (");									\
+			if (NULL == zs1)											\
+				break;												\
+			len2 = STRTOU64L(zs1 + 9, NULL, 10);	/* the maximum */						\
+			zs1 = strstr(zs1 + 9, "for region: ");									\
+			if (NULL == zs1)											\
+				break;												\
+			zs1 += 12;	/* move to the region */								\
+			zs2 = strstr(zs1, ",%YDB-I-GVIS, ");									\
+			if (NULL == zs2)											\
+				break;												\
+			zs3 = strstr(zs2, "Global variable: ");									\
+			if (NULL == zs3)											\
+				break;												\
+			zs3 += 17;	/* move to the global variable, which is the rest of $ZSTATUS */			\
+			*zs2 = '\0';	/* turn substring pointers in to C strings */						\
+			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(12) ERRCODE, 0, -STATUS, 4, (int)len1, (int)len2,			\
+				LEN_AND_STR(zs1), ERR_GVIS, 2, LEN_AND_STR(zs3));						\
+			break;													\
+		case YDB_ERR_DBFILERR:												\
+			/* NOTE: This might need to change if the ERR_DBFILERR format changes */				\
+			/* we need to get at the dynamic data represented by !AD, and at the TEXT and the errno after the file	\
+			 * name, if any, to stack the errors correctly. The file name and the text end where the next message	\
+			 * starts.												\
+			 */													\
+			zs1 = strstr(zstatus, "Error with database file ");							\
+			if (NULL == zs1)											\
+				break;												\
+			zs1 += 25;	/* move to the file name */								\
+			zs3 = NULL;	/* the text of the TEXT after the file name, if any */					\
+			len2 = 0;	/* the errno after the file name or the TEXT, if any */					\
+			zs2 = strstr(zs1, ",%");										\
+			if (NULL != zs2)											\
+			{													\
+				*zs2++ = '\0';	/* turn substring pointers in to C strings */					\
+				if (0 == strncmp(zs2, "%YDB-I-TEXT, ", 13))							\
+				{												\
+					zs3 = zs2 + 13;										\
+					zs2 = strstr(zs3, ",%");								\
+					if (NULL != zs2)									\
+						*zs2++ = '\0';									\
+				}												\
+				if ((NULL != zs2) && (0 == strncmp(zs2, "%SYSTEM-E-ENO", 13)))					\
+					len2 = STRTOU64L(zs2 + 13, NULL, 10);							\
+			}													\
+			if ((NULL != zs3) && (0 != len2))									\
+				rts_error_csa(CSA_ARG(NULL) VARLSTCNT(11) ERRCODE, 0, -STATUS, 2, LEN_AND_STR(zs1),		\
+					ERR_TEXT, 2, LEN_AND_STR(zs3), (int)len2);						\
+			if (NULL != zs3)											\
+				rts_error_csa(CSA_ARG(NULL) VARLSTCNT(10) ERRCODE, 0, -STATUS, 2, LEN_AND_STR(zs1),		\
+					ERR_TEXT, 2, LEN_AND_STR(zs3));								\
+			if (0 != len2)												\
+				rts_error_csa(CSA_ARG(NULL) VARLSTCNT(7) ERRCODE, 0, -STATUS, 2, LEN_AND_STR(zs1), (int)len2);	\
+			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERRCODE, 0, -STATUS, 2, LEN_AND_STR(zs1));			\
+			break;													\
+		case YDB_ERR_DBPRIVERR:												\
+			/* NOTE: This might need to change if the ERR_DBPRIVERR format changes */				\
+			/* we need to get at the dynamic data represented by !AD, which ends where the next message starts,	\
+			 * if any												\
+			 */													\
+			zs1 = strstr(zstatus, "operation for file: ");								\
+			if (NULL == zs1)											\
+				break;												\
+			zs1 += 20;	/* move to the file name */								\
+			zs2 = strstr(zs1, ",%");										\
+			if (NULL != zs2)											\
+				*zs2 = '\0';	/* turn substring pointers in to C strings */					\
+			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(6) ERRCODE, 0, -STATUS, 2, LEN_AND_STR(zs1));			\
+			break;													\
+		case YDB_ERR_NULSUBSC:												\
+			/* NOTE: This might need to change if the ERR_NULSUBSC format changes */				\
+			/* we need to get at the dynamic data represented by !AD and !AD, and at the global variable of the	\
+			 * GVIS after the error, to stack the errors correctly							\
+			 */													\
+			zs1 = strstr(zstatus, "-E-NULSUBSC, ");									\
+			if (NULL == zs1)											\
+				break;												\
+			zs1 += 13;	/* move to the operation */								\
+			zs2 = strstr(zs1, " Null subscripts are not allowed for database file: ");				\
+			if (NULL == zs2)											\
+				break;												\
+			zs3 = zs2 + 52;	/* move to the file name */								\
+			zs4 = strstr(zs3, ",%YDB-I-GVIS, ");									\
+			if (NULL == zs4)											\
+				break;												\
+			*zs2 = '\0';	/* turn substring pointers in to C strings */						\
+			*zs4 = '\0';												\
+			zs4 = strstr(zs4 + 1, "Global variable: ");								\
+			if (NULL == zs4)											\
+				break;												\
+			zs4 += 17;	/* move to the global variable, which is the rest of $ZSTATUS */			\
+			rts_error_csa(CSA_ARG(NULL) VARLSTCNT(12) ERRCODE, 0, -STATUS, 4, LEN_AND_STR(zs1), LEN_AND_STR(zs3),	\
+				ERR_GVIS, 2, LEN_AND_STR(zs4));									\
 			break;													\
 		case YDB_ERR_LVUNDEF:												\
 			/* NOTE: This might need to change if the ERR_LVUNDEF format changes */					\
