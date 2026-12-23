@@ -491,8 +491,11 @@ void op_zyencode(void)
 				value->mvtype = MV_STR;
 				value->str.len = (YDB_MAX_STR < length) ? YDB_MAX_STR : length;
 				value->str.addr = address;
+				/* Copy the chunk to the string pool before storing it in the node. The handling of an error from
+				 * s2pool() frees zyencode_json.address, and the node must not be left pointing into it.
+				 */
+				s2pool(&value->str);
 				dst_lv->v = *value;
-				s2pool(&dst_lv->v.str);
 				length -= value->str.len;
 				address += value->str.len;
 			}
@@ -626,8 +629,11 @@ void op_zyencode(void)
 				value->mvtype = MV_STR;
 				value->str.len = (YDB_MAX_STR < length) ? YDB_MAX_STR : length;
 				value->str.addr = address;
+				/* Copy the chunk to the string pool before storing it in the node. The handling of an error from
+				 * s2pool() frees zyencode_json.address, and the node must not be left pointing into it.
+				 */
+				s2pool(&value->str);
 				dst_lv->v = *value;
-				s2pool(&dst_lv->v.str);
 				length -= value->str.len;
 				address += value->str.len;
 			}
