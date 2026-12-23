@@ -219,8 +219,11 @@ void op_zydecode(void)
 				YDB_FREE_BUFFER(&subscripts[i]);
 			GO_ON_IF_ZGOTO_ABANDONED_ZYDECODE;	/* after a ZGOTO out of a trigger that ZYDECODE fired */
 			gvname_env_restore(gblp1);	/* naked indicator is restored into gv_currkey */
-			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
-			if (outofband && (YDB_OK != status))
+			/* After a success, or for a job interrupt, $ZTIMEOUT, or SIGWINCH, a pending event is held for the next
+			 * line, as acting on it here would restart the command. Any other event stopped the decode with its error,
+			 * or came after the decode failed, so acting on it here issues its error.
+			 */
+			if (outofband && (YDB_OK != status) && !OUTOFBAND_HELD_DURING_ZYENCODE_ZYDECODE(outofband))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{
@@ -342,8 +345,11 @@ void op_zydecode(void)
 			for (int i = 0; i < cnt_fmt; i++)
 				YDB_FREE_BUFFER(&subscripts[i]);
 			gvname_env_restore(gblp2);	/* naked indicator is restored into gv_currkey */
-			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
-			if (outofband && (YDB_OK != status))
+			/* After a success, or for a job interrupt, $ZTIMEOUT, or SIGWINCH, a pending event is held for the next
+			 * line, as acting on it here would restart the command. Any other event stopped the decode with its error,
+			 * or came after the decode failed, so acting on it here issues its error.
+			 */
+			if (outofband && (YDB_OK != status) && !OUTOFBAND_HELD_DURING_ZYENCODE_ZYDECODE(outofband))
 				async_action(FALSE);
 			if (YDB_OK != status)	/* handle the error here so the previous cleanup doesn't need to be duplicated */
 			{
@@ -479,8 +485,11 @@ void op_zydecode(void)
 			zydecode_json.length = 0;
 			for (int i = 0; i < cnt_fmt; i++)
 				YDB_FREE_BUFFER(&subscripts[i]);
-			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
-			if (outofband && (YDB_OK != status))
+			/* After a success, or for a job interrupt, $ZTIMEOUT, or SIGWINCH, a pending event is held for the next
+			 * line, as acting on it here would restart the command. Any other event stopped the decode with its error,
+			 * or came after the decode failed, so acting on it here issues its error.
+			 */
+			if (outofband && (YDB_OK != status) && !OUTOFBAND_HELD_DURING_ZYENCODE_ZYDECODE(outofband))
 				async_action(FALSE);
 			if (YDB_OK != status)	/* handle the error here so the previous cleanup doesn't need to be duplicated */
 			{
@@ -595,8 +604,11 @@ void op_zydecode(void)
 				YDB_FREE_BUFFER(&subscripts[i]);
 			GO_ON_IF_ZGOTO_ABANDONED_ZYDECODE;	/* after a ZGOTO out of a trigger that ZYDECODE fired */
 			gvname_env_restore(gblp1);	/* store destination as naked indicator in gv_currkey */
-			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
-			if (outofband && (YDB_OK != status))
+			/* After a success, or for a job interrupt, $ZTIMEOUT, or SIGWINCH, a pending event is held for the next
+			 * line, as acting on it here would restart the command. Any other event stopped the decode with its error,
+			 * or came after the decode failed, so acting on it here issues its error.
+			 */
+			if (outofband && (YDB_OK != status) && !OUTOFBAND_HELD_DURING_ZYENCODE_ZYDECODE(outofband))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{

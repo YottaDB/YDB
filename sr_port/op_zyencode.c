@@ -324,8 +324,11 @@ void op_zyencode(void)
 			for (int i = 0; i < cnt; i++)	/* only yed_encode_json() reads the subscripts */
 				YDB_FREE_BUFFER(&subscripts[i]);
 			gvname_env_restore(gblp1);
-			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
-			if (outofband && (YDB_OK != status))
+			/* After a success, or for a job interrupt, $ZTIMEOUT, or SIGWINCH, a pending event is held for the next
+			 * line, as acting on it here would restart the command. Any other event stopped the encode with its error,
+			 * or came after the encode failed, so acting on it here issues its error.
+			 */
+			if (outofband && (YDB_OK != status) && !OUTOFBAND_HELD_DURING_ZYENCODE_ZYDECODE(outofband))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{
@@ -462,8 +465,11 @@ void op_zyencode(void)
 			for (int i = 0; i < cnt; i++)	/* only yed_encode_json() reads the subscripts */
 				YDB_FREE_BUFFER(&subscripts[i]);
 			gvname_env_restore(gblp2);	/* naked indicator is restored into gv_currkey */
-			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
-			if (outofband && (YDB_OK != status))
+			/* After a success, or for a job interrupt, $ZTIMEOUT, or SIGWINCH, a pending event is held for the next
+			 * line, as acting on it here would restart the command. Any other event stopped the encode with its error,
+			 * or came after the encode failed, so acting on it here issues its error.
+			 */
+			if (outofband && (YDB_OK != status) && !OUTOFBAND_HELD_DURING_ZYENCODE_ZYDECODE(outofband))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{
@@ -601,8 +607,11 @@ void op_zyencode(void)
 			status = yed_encode_json(&variable, cnt_fmt, subscripts, format, &zyencode_json, TRUE);
 			for (int i = 0; i < cnt_fmt; i++)	/* only yed_encode_json() reads the subscripts */
 				YDB_FREE_BUFFER(&subscripts[i]);
-			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
-			if (outofband && (YDB_OK != status))
+			/* After a success, or for a job interrupt, $ZTIMEOUT, or SIGWINCH, a pending event is held for the next
+			 * line, as acting on it here would restart the command. Any other event stopped the encode with its error,
+			 * or came after the encode failed, so acting on it here issues its error.
+			 */
+			if (outofband && (YDB_OK != status) && !OUTOFBAND_HELD_DURING_ZYENCODE_ZYDECODE(outofband))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{
@@ -717,8 +726,11 @@ void op_zyencode(void)
 			status = yed_encode_json(&variable, cnt_fmt, subscripts, format, &zyencode_json, TRUE);
 			for (int i = 0; i < cnt_fmt; i++)	/* only yed_encode_json() reads the subscripts */
 				YDB_FREE_BUFFER(&subscripts[i]);
-			/* On success, a pending event waits for the next line, as acting on it here would restart the command */
-			if (outofband && (YDB_OK != status))
+			/* After a success, or for a job interrupt, $ZTIMEOUT, or SIGWINCH, a pending event is held for the next
+			 * line, as acting on it here would restart the command. Any other event stopped the encode with its error,
+			 * or came after the encode failed, so acting on it here issues its error.
+			 */
+			if (outofband && (YDB_OK != status) && !OUTOFBAND_HELD_DURING_ZYENCODE_ZYDECODE(outofband))
 				async_action(FALSE);
 			if (YDB_OK != status)
 			{

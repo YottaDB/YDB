@@ -33,6 +33,9 @@ GBLREF  sigset_t			block_sigsent;
 #define MAXOUTOFBAND 31
 
 #define OUTOFBAND_RESTARTABLE(event)	((jobinterrupt == (event)) || (sigwinch == (event)))
+/* The events that outofband_action() leaves pending while ZYENCODE or ZYDECODE runs, to be acted on at the next line */
+#define OUTOFBAND_HELD_DURING_ZYENCODE_ZYDECODE(event)									\
+	((jobinterrupt == (event)) || (ztimeout == (event)) || (sigwinch == (event)))
 
 void	outofband_action(boolean_t line_fetch_or_start);
 

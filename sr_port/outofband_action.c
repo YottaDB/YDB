@@ -52,10 +52,9 @@ void outofband_action(boolean_t lnfetch_or_start)
 	 * this function as they start. The actions for a job interrupt, $ZTIMEOUT and SIGWINCH below raise an error for
 	 * mdb_condition_handler() to run $ZINTERRUPT, the $ZTIMEOUT vector or the SIGWINCH handler, but ydb_simpleapi_ch() of the
 	 * SimpleAPI function catches that error, which ends the encode or decode. So leave these events pending while ZYENCODE or
-	 * ZYDECODE runs. They are acted on at the next line after the command, as acting on them in op_zyencode() or
-	 * op_zydecode() would restart the command, or by async_action() in op_zyencode() and op_zydecode() if the encode or
-	 * decode fails. A trigger that ZYENCODE or ZYDECODE fires runs in a newer frame than the command (frames have lower
-	 * addresses the newer they are), so the events are acted on as usual there.
+	 * ZYDECODE runs. They are acted on at the next line after the command, even if the encode or decode fails, as acting on
+	 * them in op_zyencode() or op_zydecode() would restart the command. A trigger that ZYENCODE or ZYDECODE fires runs in a
+	 * newer frame than the command (frames have lower addresses the newer they are), so the events are acted on as usual there.
 	 */
 	in_zyencode_zydecode = yed_m_command && (frame_pointer >= zyencode_zydecode_fp);
 	/* At the start of an M line, the command has finished (or the line is in a newer frame, of a trigger), so
@@ -82,6 +81,8 @@ void outofband_action(boolean_t lnfetch_or_start)
 			frame_pointer->restart_pc = frame_pointer->mpc;
 			frame_pointer->restart_ctxt = frame_pointer->ctxt;
 		}
+		if (in_zyencode_zydecode && OUTOFBAND_HELD_DURING_ZYENCODE_ZYDECODE(outofband))
+			return;	/* see the comment on in_zyencode_zydecode */
 		/* Check if any process terminating signal was received (e.g. SIGTERM, it would have set "outofband" to TRUE
 		 * as part of the SET_FORCED_EXIT macro invocation). If so handle it now when it is safe to do so
 		 * (i.e. while we are not inside a signal handler).
@@ -124,24 +125,18 @@ void outofband_action(boolean_t lnfetch_or_start)
 				(*tp_timeout_action_ptr)();
 				break;
 			case jobinterrupt:	/* This signal is ignored in simpleAPI */
-				if (in_zyencode_zydecode)
-					break;	/* see the comment on in_zyencode_zydecode */
 				if (!(IS_SIMPLEAPI_MODE))
 					RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_JOBINTRRQST);
 				else
 					outofband_clear();
 				break;
 			case ztimeout: /* Following is basically rts_error (ignored for simpleAPI) */
-				if (in_zyencode_zydecode)
-					break;	/* see the comment on in_zyencode_zydecode */
 				if (!(IS_SIMPLEAPI_MODE))
 					ztimeout_action();
 				else
 					outofband_clear();
 				break;
 			case sigwinch: /* Following is basically rts_error (ignored for simpleAPI) */
-				if (in_zyencode_zydecode)
-					break;	/* see the comment on in_zyencode_zydecode */
 				if (!(IS_SIMPLEAPI_MODE))
 					sigwinch_action();
 				else
