@@ -3,7 +3,7 @@
  * Copyright (c) 2018-2023 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2023-2025 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2023-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -31,14 +31,19 @@ int get_ztimeout(mval *result);
 
 /* Need to use this macro instead of "op_commarg()" whenever a $ztimeout vector is about to be compiled.
  * This is because that memory is in the heap (see "malloc()" call in "check_and_set_ztimeout()") and can
- * cause "heap-use-after-free" ASAN error.
+ * cause "heap-use-after-free" ASAN error. The string pool copy is in "TREF(commarg_s2pool_mval)", which "stp_gcol()"
+ * updates, because the compile in "op_commarg()" can garbage collect the string pool and move the copy, and
+ * "op_commarg()" then uses the address in that mval to add the compiled code to the indirection cache. Clearing the
+ * mvtype afterwards lets "stp_gcol()" free the copy.
  */
 #define	OP_COMMARG_S2POOL(ZTIMEOUT_VECTOR)				\
 {									\
-	mval	mv_copy;						\
+	mval	*mv_copy;						\
 									\
-	mv_copy = *ZTIMEOUT_VECTOR;					\
-	s2pool(&mv_copy.str);						\
-	op_commarg(&mv_copy, indir_linetail);				\
+	mv_copy = &(TREF(commarg_s2pool_mval));				\
+	*mv_copy = *(ZTIMEOUT_VECTOR);					\
+	s2pool(&mv_copy->str);						\
+	op_commarg(mv_copy, indir_linetail);				\
+	mv_copy->mvtype = 0;						\
 }
 

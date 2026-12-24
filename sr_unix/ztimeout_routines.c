@@ -133,6 +133,11 @@ void check_and_set_ztimeout(mval *inp_val)
 		{	/* make sure the vector is valid code */
 			OP_COMMARG_S2POOL(&ztimeout_vector);
 			op_unwind();
+			/* The compile can garbage collect the string pool, which can move the string of "inp_val" (to a new
+			 * string pool if the garbage collection expands the pool), so find the timeout part of that string again.
+			 */
+			colon_ptr = inp_val->str.addr + (colon_ptr - local_str_val);
+			local_str_val = inp_val->str.addr;
 		} else
 		{
 			ztimeout_vector.str.addr = NULL;

@@ -118,6 +118,7 @@ THREADGBLAR1DEF(save_xfer_root,		save_xfer_entry, DEFERRED_EVENTS)	/* array of d
 THREADGBLDEF(save_xfer_root_ptr,		save_xfer_entry*) 		/* pointer to anchor; see immediately prior item */
 THREADGBLDEF(ztimeout_timer_on,		boolean_t)			/* ztimeout has a gt_timer pending */
 THREADGBLDEF(dollar_ztimeout,			dollar_ztimeout_struct)		/* holds ztimeout state info */
+THREADGBLDEF(commarg_s2pool_mval,		mval)				/* code that OP_COMMARG_S2POOL compiles */
 THREADGBLDEF(donot_write_inctn_in_wcs_recover,	boolean_t)			/* TRUE if wcs_recover should NOT write INCTN */
 THREADGBLDEF(gbuff_limit,			mval)				/* holds a GTM_POOLLIMIT value for REORG or DBG */
 THREADGBLDEF(gd_targ_tn,			trans_num)			/* number that is incremented for every gvcst_spr*

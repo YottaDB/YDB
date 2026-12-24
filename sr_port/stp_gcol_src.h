@@ -820,6 +820,7 @@ void stp_gcol_sort(size_t space_asked)	/* BYPASSOK */
 		MVAL_STPG_ADD(&dollar_zstatus);
 		MVAL_STPG_ADD(&dollar_zgbldir);
 		MVAL_STPG_ADD(&dollar_zinterrupt);
+		MVAL_STPG_ADD(&(TREF(commarg_s2pool_mval)));	/* used by OP_COMMARG_S2POOL (see "ztimeout_routines.h") */
 		MVAL_STPG_ADD(&(TREF(dollar_zstep)));
 		MVAL_STPG_ADD(&(TREF(zstep_action)));
 		MVAL_STPG_ADD(&dollar_zerror);
