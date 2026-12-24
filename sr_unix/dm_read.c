@@ -30,6 +30,7 @@
 #include "io.h"
 #include "trmdef.h"
 #include "iottdef.h"
+#include "wbox_test_init.h"
 #include "iottdefsp.h"
 #include "iott_edit.h"
 #include "stringpool.h"
@@ -444,7 +445,7 @@ mval 	*dm_read (mval *v)
 			continue;	/* timeout but still not ready for reading, try again */
 		}
 		/* selstat > 0; try reading something */
-		else if (0 > (status = (int)read(tt_ptr->fildes, &inbyte, 1)))
+		else if ((0 > (status = IOTT_READ_ONE_BYTE(tt_ptr->fildes, &inbyte))) && !IOTT_READ_HUNG_UP(status))
 		{	/* Error return from read(). */
 			if (EINTR != errno)
 			{	/* If error was EINTR, go to the top of the loop to check for outofband. */
@@ -457,8 +458,10 @@ mval 	*dm_read (mval *v)
 				eintr_handling_check();
 				continue;
 			}
-		} else if (0 == status)
-		{	/* poll() says there's something to read, but read() found zero characters; assume connection dropped. */
+		} else if (IOTT_READ_HUNG_UP(status))
+		{	/* poll() says there's something to read, but read() found zero characters (or failed with EIO, see
+			 * IOTT_READ_HUNG_UP); assume connection dropped.
+			 */
 			HANDLE_EINTR_OUTSIDE_SYSTEM_CALL;
 			ISSUE_NOPRINCIO_IF_NEEDED(io_ptr, FALSE, FALSE);		/* FALSE, FALSE: READ tt not socket */
 			tt_ptr->discard_lf = FALSE;

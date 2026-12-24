@@ -319,6 +319,9 @@ typedef enum {
 	WBTEST_SYSTEM_REALLOC_FAIL,		/* 427 : With ydb_white_box_test_case_count at N, every Nth call of
 						 * "system_realloc()" fails without calling "realloc()", returning NULL
 						 * with errno ENOMEM as "realloc()" does when there is no memory */
+	WBTEST_TERM_READ_EIO,			/* 428 : Every one-byte read of a terminal in "iott_rdone", "iott_readfl" and
+						 * "dm_read" fails without calling "read()", returning -1 with errno EIO as
+						 * "read()" can when the terminal hangs up */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {

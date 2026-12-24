@@ -34,6 +34,14 @@
 
 #define IOTT_FLUSH_WAIT		(300 * (uint8)NANOSECS_IN_MSEC)
 #define IOTT_FLUSH_RETRY	(50 * (uint8)NANOSECS_IN_MSEC)
+/* Read one byte of terminal input. Evaluates to what "read()" returns. The caller includes "wbox_test_init.h". */
+#define IOTT_READ_ONE_BYTE(FD, BUF)	(WBTEST_ENABLED(WBTEST_TERM_READ_EIO) ? (errno = EIO, -1) : (int)read(FD, BUF, 1))
+
+/* TRUE if a read of the terminal that returned RDLEN found that the terminal hung up. "read()" returns 0 then, but can
+ * also return -1 with errno EIO while the kernel is still hanging up the terminal.
+ */
+#define IOTT_READ_HUNG_UP(RDLEN)	((0 == (RDLEN)) || ((0 > (RDLEN)) && (EIO == errno)))
+
 #define IOTT_BUFF_LEN		3072
 #define IOTT_BUFF_MIN		128
 

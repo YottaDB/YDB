@@ -26,6 +26,7 @@
 
 #include "io.h"
 #include "iottdef.h"
+#include "wbox_test_init.h"
 #include "iott_edit.h"
 #include "trmdef.h"
 #include "iotimer.h"
@@ -300,7 +301,7 @@ int	iott_rdone (mint *v, uint8 nsec_timeout)	/* timeout in nanoseconds */
 				break;
 			}
 			continue;	/* select() timeout; try again */
-		} else if ((rdlen = (int)(read(tt_ptr->fildes, &inbyte, 1))) == 1)	/* This read is protected */
+		} else if ((rdlen = IOTT_READ_ONE_BYTE(tt_ptr->fildes, &inbyte)) == 1)	/* This read is protected */
 		{
 			HANDLE_EINTR_OUTSIDE_SYSTEM_CALL;
 			/* --------------------------------------------------
@@ -464,7 +465,7 @@ int	iott_rdone (mint *v, uint8 nsec_timeout)	/* timeout in nanoseconds */
 				}
 				break;
 			}
-		} else if (rdlen < 0)
+		} else if (!IOTT_READ_HUNG_UP(rdlen))	/* rdlen < 0 */
 		{
 			if (EINTR != errno)
 			{
@@ -477,13 +478,14 @@ int	iott_rdone (mint *v, uint8 nsec_timeout)	/* timeout in nanoseconds */
 			}
 			eintr_handling_check();
 		} else
-		/* ------------
-		 * rdlen == 0
-		 * ------------
+		/* ------------------------------------
+		 * rdlen == 0, or -1 with errno EIO
+		 * ------------------------------------
 		 */
 		{	/* ---------------------------------------------------------
 			 * select() says there's something to read, but
-			 * read() found zero characters; assume connection dropped.
+			 * read() found zero characters (or failed with EIO, see
+			 * IOTT_READ_HUNG_UP); assume connection dropped.
 			 * ---------------------------------------------------------
 			 */
 			ISSUE_NOPRINCIO_IF_NEEDED(io_ptr, FALSE, FALSE);	/* FALSE, FALSE: READ, not socket*/

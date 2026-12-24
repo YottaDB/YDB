@@ -29,6 +29,7 @@
 #include "iotimer.h"
 #include "gt_timer.h"
 #include "iottdef.h"
+#include "wbox_test_init.h"
 #include "iott_edit.h"
 #include "stringpool.h"
 #include "gtmio.h"
@@ -507,7 +508,7 @@ int	iott_readfl(mval *v, int4 length, uint8 nsec_timeout)	/* timeout in millisec
 				break;
 			}
 			continue;	/* poll() timeout; keep going */
-		} else if (0 < (rdlen = (int)(read(tt_ptr->fildes, &inbyte, 1))))	/* This read is protected */
+		} else if (0 < (rdlen = IOTT_READ_ONE_BYTE(tt_ptr->fildes, &inbyte)))	/* This read is protected */
 		{
 			HANDLE_EINTR_OUTSIDE_SYSTEM_CALL;
 			/* set prin_in_dev_failure to FALSE to indicate input device is working now */
@@ -961,7 +962,7 @@ int	iott_readfl(mval *v, int4 length, uint8 nsec_timeout)	/* timeout in millisec
 			/* Ensure that the actual display position of the current character matches the computed value */
 			assert(!edit_mode || dx_instr == compute_dx(BUFF_ADDR(0), instr, ioptr_width, dx_start));
 			assert(!edit_mode || dx_outlen == compute_dx(BUFF_ADDR(0), outlen, ioptr_width, dx_start));
-		} else if (0 == rdlen)
+		} else if (IOTT_READ_HUNG_UP(rdlen))
 		{
 			HANDLE_EINTR_OUTSIDE_SYSTEM_CALL;
 			if (0 < selstat)
