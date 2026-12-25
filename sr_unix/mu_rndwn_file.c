@@ -1289,8 +1289,14 @@ boolean_t mu_rndwn_file(gd_region *reg, boolean_t standalone)
 				csd->gt_sem_ctime.ctime = tsd->gt_sem_ctime.ctime;
 			}
 			assert(JNL_ALLOWED(csd) == JNL_ALLOWED(tsd));
-			free(tsd);
-			tsd = NULL;
+			if (!cnl->donotflush_dbjnl)
+			{
+				free(tsd);
+				tsd = NULL;
+			}
+			/* else keep the file header from the database file, which is written below instead of the one in
+			 * shared memory (see comment there).
+			 */
 			/* Check to see that the fileheader in the shared segment is valid, so we wont end up
 			 * flushing garbage to the db file.
 			 * Check the label in the header - keep adding any further appropriate checks in future here.
@@ -1436,8 +1442,28 @@ boolean_t mu_rndwn_file(gd_region *reg, boolean_t standalone)
 					rel_crit(gv_cur_region);
 				}
 			}
-			/* Write master-map (in addition to file header) as wcs_flu done above would not have updated it */
-			csd_size = SIZEOF_FILE_HDR(csd); 	/* SIZEOF(sgmnt_data) + master-map */
+			if (cnl->donotflush_dbjnl)
+			{	/* The file header and master map in shared memory reflect updates of the interrupted
+				 * recover/rollback whose blocks were not flushed above. Writing them would leave the database
+				 * file with, for example, a master map that does not match the local bitmaps on disk or a
+				 * non-zero kill_in_prog. So write only the file header from the database file, with the fields
+				 * below reset, and not the master map. A file header is still written because the next open of
+				 * the database uses the machine name, shmid and semid in the file header to find the shared
+				 * memory and semaphores, and would issue REQRUNDOWN for the ones that this rundown removes.
+				 * The write below copies the file header from "csd", so "csd" points to "tsd" (the file header
+				 * read from the database file at the start of this function); otherwise the file header in
+				 * shared memory, with the kill_in_prog of the interrupted recover/rollback, would be written.
+				 * A "csd_size" of SIZEOF(sgmnt_data) skips the write of the master map. The out-of-sync case
+				 * below does the same. The other uses of "csd" below need only fields that are the same in
+				 * both file headers (for example "read_only").
+				 */
+				assert(NULL != tsd);
+				csd = tsd;
+				csd_size = tsd_size;	/* SIZEOF(sgmnt_data) */
+			} else
+			{	/* Write master-map (in addition to file header) as wcs_flu done above would not have updated it */
+				csd_size = SIZEOF_FILE_HDR(csd); 	/* SIZEOF(sgmnt_data) + master-map */
+			}
 			TREF(donot_write_inctn_in_wcs_recover) = FALSE;
 			/* Remove lock hash shared memory if needed */
 			if (remove_shmid && (INVALID_SHMID != csa->mlkctl->hash_shmid))
@@ -1554,7 +1580,7 @@ boolean_t mu_rndwn_file(gd_region *reg, boolean_t standalone)
 		/* Note: "free()" below has to be done only AFTER the above step as csd/tsd would otherwise point to freed memory */
 		if (NULL != tsd)
 		{
-			assert(!db_shm_in_sync);
+			assert(!db_shm_in_sync || cnl->donotflush_dbjnl);
 			free(tsd);
 			csd = tsd = NULL;
 		}
