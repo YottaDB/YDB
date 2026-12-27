@@ -85,7 +85,7 @@ static int	sidx_count_recs(sm_uc_ptr_t buff, int bsiz)
  * the claim the same way, which the caller handles separately by salvaging from a dead holder.
  */
 static void	sidx_build_locked(sm_uc_ptr_t sidx, int sidx_size, sm_uc_ptr_t buff, int blk_size, block_id blk,
-					cache_rec_ptr_t cr)
+					cache_rec_ptr_t cr, int4 cycle)
 {
 	blk_sidx_hdr	*hdr;
 	trans_num	end_tn, lcl_curr_tn;
@@ -146,7 +146,22 @@ static void	sidx_build_locked(sm_uc_ptr_t sidx, int sidx_size, sm_uc_ptr_t buff,
 		 */
 		if (cr->in_tend)
 			return;			/* a phase 2 copy is in flight : nothing here is stable */
-		start_cycle = cr->cycle;	/* to catch this buffer being recycled during the walk */
+		/* The walk must be of the very image the caller's search history describes, and "cycle" is how
+		 * to tell. "t_qread" notes cr->cycle in the history when that function hands the buffer out, with
+		 * the block's read complete, and "db_csh_getn" increments cr->cycle every time that function gives
+		 * the cache record to a block. So the start cycle is the cycle of the history, and the test of the
+		 * cycle after the walk then catches a cache record reused at any time since the search read the
+		 * buffer.
+		 *
+		 * The cycle that cr->cycle has here would not do, because the cache record can be reused twice
+		 * and come back to this same block before the walk starts. The disk read of the block then runs
+		 * outside crit, and while that read runs the buffer holds the new header over the body of
+		 * whatever block the cache record held in between, as "dsk_read" of an encrypted block copies the
+		 * header into the buffer first and only then decrypts the rest into place. The cycle then does
+		 * not change during the walk, cr->blk is this block, and the header tn and bsiz match the block's
+		 * real ones, so none of the tests after the walk could see anything wrong.
+		 */
+		start_cycle = cycle;
 	} else
 	{
 		SHM_READ_MEMORY_BARRIER;	/* the two reads below must not float above the header read */
@@ -270,8 +285,10 @@ static void	sidx_build_locked(sm_uc_ptr_t sidx, int sidx_size, sm_uc_ptr_t buff,
 		 * the two is caught by the tn comparison further down instead.
 		 *
 		 * The cycle and the block number cover what in_tend cannot, "db_csh_getn" recycling this cache
-		 * record to a DIFFERENT block mid-walk. cr->data_invalid needs no test of its own, being set
-		 * and reset strictly inside in_tend, and no curr_tn comparison belongs on this path at all.
+		 * record since the search read the buffer, mid-walk or before the walk, to a DIFFERENT block or
+		 * back to this one (start_cycle is the cycle of the history). cr->data_invalid needs no test of
+		 * its own, being set and reset strictly inside in_tend, and no curr_tn comparison belongs on this
+		 * path at all.
 		 * See gvcst_blk_sidx.h for each of those.
 		 */
 		if (cr->in_tend || (start_cycle != cr->cycle) || (cr->blk != blk))
@@ -333,7 +350,7 @@ static void	sidx_build_locked(sm_uc_ptr_t sidx, int sidx_size, sm_uc_ptr_t buff,
  * existed.
  */
 void	gvcst_blk_sidx_build(sm_uc_ptr_t sidx, int sidx_size, sm_uc_ptr_t buff, int blk_size, block_id blk,
-				cache_rec_ptr_t cr)
+				cache_rec_ptr_t cr, int4 cycle)
 {
 	blk_sidx_hdr	*hdr;
 	int4		holder;
@@ -379,7 +396,7 @@ void	gvcst_blk_sidx_build(sm_uc_ptr_t sidx, int sidx_size, sm_uc_ptr_t buff, int
 				|| !COMPSWAP_LOCK(&hdr->build_latch, holder, process_id))
 			return;
 	}
-	sidx_build_locked(sidx, sidx_size, buff, blk_size, blk, cr);
+	sidx_build_locked(sidx, sidx_size, buff, blk_size, blk, cr, cycle);
 	RELEASE_SWAPLOCK(&hdr->build_latch);
 }
 

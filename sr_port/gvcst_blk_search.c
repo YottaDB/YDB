@@ -799,7 +799,7 @@ enum cdb_sc	gvcst_search_blk(gv_key *pKey, srch_blk_status *pStat)
 			}
 			if (lcl_build)
 				gvcst_blk_sidx_build(sidx, csa->search_idx_size, pBlkBase, cs_data->blk_size,
-							lcl_blk, pStat->cr);
+							lcl_blk, pStat->cr, pStat->cycle);
 		} else if (gvcst_blk_sidx_locate(sidx, csa->search_idx_size, pBlkBase, lcl_blk,
 							pTargKeyBase, nTargLen, &samp))
 		{	/* This block just used the slot, so it is the busy incumbent. "skips" counts how many

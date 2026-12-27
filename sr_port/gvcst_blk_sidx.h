@@ -268,6 +268,8 @@
  *	BG: copy in flight at neither, but ran between them       tn != end_tn, ONLY this
  *	BG: copy finished before the builder's walk began         nothing needed, image consistent
  *	BG: cache record recycled to another block mid-walk       cr->cycle and cr->blk, ONLY these
+ *	BG: cache record reused after the search read the         start_cycle = the history's cycle,
+ *	    block, maybe back on that block mid-read                  then cr->cycle, ONLY these
  *	MM: commit already writing this block when the walk       the quiescence sample, ONLY this - it
  *	    began, its header down before the build read it           had put the new tn down already
  *	MM: commit writes this block after the build read the     tn != end_tn, ONLY this - the writer
@@ -432,7 +434,7 @@ typedef struct blk_sidx_samp_struct
  * searches, so the out-of-line call costs nothing worth measuring either way.
  */
 void	gvcst_blk_sidx_build(sm_uc_ptr_t sidx, int sidx_size, sm_uc_ptr_t buff, int blk_size, block_id blk,
-				cache_rec_ptr_t cr)
+				cache_rec_ptr_t cr, int4 cycle)
 			__attribute__ ((noinline));
 
 /* Binary search the search index for the last sampled record whose key sorts STRICTLY BEFORE the target.
