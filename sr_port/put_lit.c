@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2016 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2020 YottaDB LLC and/or its subsidiaries.	*
+ * Copyright (c) 2020-2026 YottaDB LLC and/or its subsidiaries.	*
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -21,6 +21,7 @@
 #include "opcode.h"
 #include "mmemory.h"
 #include "is_equ.h"
+#include "stringpool.h"
 
 GBLREF int		mlitmax;
 GBLREF mliteral 	literal_chain;
@@ -38,11 +39,25 @@ oprtype put_lit_s(mval *x, triple *dst_triple)
 	boolean_t	usehtab, added;
 	stringkey	litkey;
 	ht_ent_str	*litent;
+	mval		lcl_lit;
 
 	assert(MV_DEFINED(x));
 	MV_FORCE_STR(x);
 	if (MV_IS_CANONICAL(x))
 		MV_FORCE_NUM(x);
+	if (x->str.len && !IS_IN_STRINGPOOL(x->str.addr, x->str.len))
+	{	/* The literal text pool of an object is the compile-time stringpool itself ("comp_lits" and
+		 * "emit_literals" turn each literal's string address into an offset from stringpool.base), so a
+		 * literal whose string lies anywhere else, as the strings of the LITDEF literals in mtables.c (e.g.
+		 * literal_notimeout) do, would get a meaningless offset, and at run time a string address that points
+		 * at arbitrary memory. Copy such a string into the stringpool, as put_str() does. The copy is done
+		 * here, before any hash table entry is added, because the s2pool() can garbage collect the
+		 * stringpool, and stp_gcol() reads the value of every valid entry of complits_hashtab.
+		 */
+		lcl_lit = *x;
+		s2pool(&lcl_lit.str);
+		x = &lcl_lit;
+	}
 	DEBUG_ONLY(litent = NULL);
 	if (dst_triple == NULL)
 		ref = newtriple(OC_LIT);
