@@ -24,6 +24,8 @@
 #include "libyottadb_int.h"
 #include "have_crit.h"
 #include "ztimeout_routines.h"
+#include "deferred_events.h"
+#include "try_event_pop.h"
 
 GBLREF volatile boolean_t	dollar_zininterrupt;
 GBLREF io_pair			io_std_device;
@@ -124,11 +126,22 @@ void outofband_action(boolean_t lnfetch_or_start)
 				 */
 				(*tp_timeout_action_ptr)();
 				break;
-			case jobinterrupt:	/* This signal is ignored in simpleAPI */
+			case jobinterrupt:	/* In SimpleAPI mode, a job interrupt runs no $ZINTERRUPT code (see below) */
 				if (!(IS_SIMPLEAPI_MODE))
 					RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(1) ERR_JOBINTRRQST);
 				else
+				{	/* In M mode, the unwind of the $ZINTERRUPT frame in "unw_mv_ent" does the cleanup after a
+					 * job interrupt. In SimpleAPI mode, no $ZINTERRUPT code runs and no $ZINTERRUPT frame is
+					 * unwound, so the code below does the same cleanup. It sets the event state of the job
+					 * interrupt to "not_in_play", sets "dollar_zininterrupt" to FALSE ("async_action()" set it
+					 * to TRUE if the caller is a LOCK wait), and acts on an event, if any, that was queued
+					 * behind the job interrupt.
+					 */
 					outofband_clear();
+					TAREF1(save_xfer_root, jobinterrupt).event_state = not_in_play;
+					dollar_zininterrupt = FALSE;
+					TRY_EVENT_POP;
+				}
 				break;
 			case ztimeout: /* Following is basically rts_error (ignored for simpleAPI) */
 				if (!(IS_SIMPLEAPI_MODE))
