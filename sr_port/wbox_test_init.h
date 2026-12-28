@@ -322,6 +322,9 @@ typedef enum {
 	WBTEST_TERM_READ_EIO,			/* 428 : Every one-byte read of a terminal in "iott_rdone", "iott_readfl" and
 						 * "dm_read" fails without calling "read()", returning -1 with errno EIO as
 						 * "read()" can when the terminal hangs up */
+	WBTEST_POPPED_EVENT_JOBINTERRUPT,	/* 429 : Every other $ZTIMEOUT or TP timeout that "try_event_pop" takes off the
+						 * queue gets a job interrupt, as from a SIGUSR1, in "xfer_set_handlers" before
+						 * "xfer_set_handlers" can make the event pending */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {

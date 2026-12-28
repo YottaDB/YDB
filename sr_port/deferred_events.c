@@ -30,6 +30,8 @@
 #include "stack_frame.h"
 #include "error.h"
 #include "ztimeout_routines.h"
+#include "gtm_signal.h"
+#include "wbox_test_init.h"
 
 /* =============================================================================
  * EXTERNAL VARIABLES
@@ -89,6 +91,15 @@ boolean_t xfer_set_handlers(int4  event_type, int4 param_val, boolean_t popped_e
 
 	SETUP_THREADGBL_ACCESS;
 	assertpro(DEFERRED_EVENTS > event_type);
+	if (WBTEST_ENABLED(WBTEST_POPPED_EVENT_JOBINTERRUPT) && popped_entry && (INTRPT_IN_EVENT_HANDLING != intrpt_ok_state)
+		&& ((ztimeout == event_type) || (tptimeout == event_type)) && !dollar_zininterrupt
+		&& (0 == (gtm_wbox_input_test_case_count++ % 2)))
+	{	/* Act as if a SIGUSR1 arrived after "try_event_pop" took "event_type" off the queue and before this call. Only
+		 * every other such "event_type" gets the job interrupt, so that "event_type" can take effect after the job
+		 * interrupt.
+		 */
+		(void)xfer_set_handlers(jobinterrupt, SIGUSR1, FALSE);	/* as "jobinterrupt_event" does for a SIGUSR1 */
+	}
 	entry = &TAREF1(save_xfer_root, event_type);
 	entry->param_val = param_val;
 	if ((INTRPT_IN_EVENT_HANDLING == intrpt_ok_state) && !popped_entry && (no_event != event_type))
@@ -150,6 +161,16 @@ boolean_t xfer_set_handlers(int4  event_type, int4 param_val, boolean_t popped_e
 		ENABLE_EVENT_INTERRUPTS(prev_intrpt_state);
 		return TRUE;
 	}
+	if (popped_entry && !already_ev_handling && (queued == entry->event_state) && (outofband != event_type))
+	{	/* TRY_EVENT_POP took "event_type" off the queue, but a different event got into "outofband" before this call,
+		 * so "event_type" cannot take effect now. "event_type" is not a duplicate, and nothing else would act on
+		 * "event_type", so put "event_type" back on the queue for the next TRY_EVENT_POP.
+		 */
+		SAVE_XFER_QUEUE_ENTRY(event_type, param_val);
+		DBGDFRDEVNT((stderr, "%d %s: xfer_set_handlers - requeued popped event: %d\n", __LINE__, __FILE__, event_type));
+		ENABLE_EVENT_INTERRUPTS(prev_intrpt_state);
+		return (no_event != outofband);
+	}
 	if (not_in_play != entry->event_state)
 	{	/* each event only gets one chance at a time and this one is active, so discard duplicate */
 		DBGDFRDEVNT((stderr, "%d %s: xfer_set_handlers - already in process event: %d with state: %d\n",
@@ -189,7 +210,13 @@ boolean_t xfer_reset_if_setter(int4 event_type)
 		switch (event_type)
 		{
 		case jobinterrupt:
-			res = dollar_zininterrupt;	/* might sh/could be an assert & fall through */
+			/* The transfer table entries of a job interrupt were reset when the $ZINTERRUPT started (see
+			 * "mdb_condition_handler"), so there is nothing to reset when the $ZINTERRUPT ends, as in GT.M. The
+			 * callers at that point set the event state and run TRY_EVENT_POP. The result is FALSE whether
+			 * "dollar_zininterrupt" is TRUE (when "unw_mv_ent" calls here) or FALSE (when
+			 * "jobinterrupt_process_cleanup" calls here).
+			 */
+			res = FALSE;
 			break;
 		case ctrlc:
 		case sighup:
@@ -213,8 +240,11 @@ boolean_t xfer_reset_if_setter(int4 event_type)
 		if ((res = (active == TAREF1(save_xfer_root, event_type).event_state)))	/* WARNING: assignment */
 			res = (real_xfer_reset(event_type));
 		DBGDFRDEVNT((stderr, "%d %s: xfer_reset_if_setter: xfer_reset_handlers returned %d\n", __LINE__, __FILE__, res));
-		if (res && (not_in_play != TAREF1(save_xfer_root, tptimeout).event_state))
-		{	/* give tptimeout some priority */
+		if (res && (not_in_play != TAREF1(save_xfer_root, tptimeout).event_state)
+			&& (queued != TAREF1(save_xfer_root, tptimeout).event_state))
+		{	/* Give tptimeout some priority. A queued tptimeout stays in the queue, as interrupts are deferred here, so
+			 * "xfer_set_handlers()" could not make the tptimeout pending; the next TRY_EVENT_POP does that.
+			 */
 			REMOVE_XFER_QUEUE_ENTRY(tptimeout);				/* don't leave it in the queue */
 			if (pending != TAREF1(save_xfer_root, tptimeout).event_state)
 			{
