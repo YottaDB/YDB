@@ -372,10 +372,13 @@ void async_action(bool lnfetch_or_start)
 	if (jobinterrupt == outofband)
 	{
 		if (dollar_zininterrupt)
-		{	/* This moderately desparate hack deals with interrupt flooding creeping through little state windows */
+		{	/* A job interrupt arrived while a $ZINTERRUPT is already running, through a window that the check
+			 * of "dollar_zininterrupt" in "xfer_set_handlers" does not cover. Discard the job interrupt, as
+			 * "xfer_set_handlers" would, and restart the current line.
+			 */
 			assert(active == TAREF1(save_xfer_root, outofband).event_state);
 			real_xfer_reset(jobinterrupt);
-			DEBUG_ONLY(gtm_fork_n_core());
+			ENABLE_EVENT_INTERRUPTS(prev_intrpt_state);
 			MUM_TSTART;
 		}
 		TAREF1(save_xfer_root, jobinterrupt).event_state = pending;	/* jobinterrupt gets a pass from the assert below */

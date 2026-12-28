@@ -456,7 +456,11 @@ void unw_mv_ent(mv_stent *mv_st_ent)
 				assert((dollar_zininterrupt ? jobinterrupt : ztimeout) == lcl_outofband);
 				assert((jobinterrupt == lcl_outofband) == !(frame_pointer->type & SFT_ZTIMEOUT));
 				(void)xfer_reset_if_setter(lcl_outofband);
-				TAREF1(save_xfer_root, lcl_outofband).event_state = not_in_play;
+				/* If "outofband" still names this event, a $ZTIMEOUT that the vector set again has expired and
+				 * is waiting for the next line start, so leave that event pending.
+				 */
+				if (outofband != lcl_outofband)
+					TAREF1(save_xfer_root, lcl_outofband).event_state = not_in_play;
 				dollar_zininterrupt = FALSE;	/* Once reset, SIGUSR1s are not ignored and engage event
 								 * handling.
 								 */
