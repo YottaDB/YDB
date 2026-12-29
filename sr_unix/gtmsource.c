@@ -144,6 +144,7 @@ int gtmsource()
 	uint4			gtmsource_pid;
 	int			shutdowntime = 0;
 	int4			index;
+	char			filter_cmd[MAX_FILTER_CMD_LEN];
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
@@ -642,9 +643,18 @@ int gtmsource()
 			RTS_ERROR_CSA_ABT(NULL, VARLSTCNT(7) ERR_REPLCOMM, 0, ERR_TEXT, 2,
 				RTS_ERROR_LITERAL("Error allocating initial tcom buffer space. Malloc error"), status);
 		gtmsource_filter = NO_FILTER;
-		if ('\0' != gtmsource_local->filter_cmd[0])
+		/* MUPIP REPLICATE -STOPSOURCEFILTER can clear the filter command in shared memory at any time. So decide whether
+		 * to start the filter, and start the filter, using a private copy. If the command is cleared after the copy is
+		 * taken, "gtmsource_poll_actions" stops the filter after the start.
+		 */
+		_Static_assert(SIZEOF(filter_cmd) == SIZEOF(gtmsource_local->filter_cmd),
+			"the copy of the filter command must be as large as the filter command in shared memory");
+		STRNCPY_STR(filter_cmd, gtmsource_local->filter_cmd, SIZEOF(filter_cmd) - 1);
+		filter_cmd[SIZEOF(filter_cmd) - 1] = '\0';
+		if ('\0' != filter_cmd[0])
 		{
-			if (SS_NORMAL == (status = repl_filter_init(gtmsource_local->filter_cmd)))
+			WBTEST_WAIT_FOR_STOP_FILTER(gtmsource_local->filter_cmd);
+			if (SS_NORMAL == (status = repl_filter_init(filter_cmd)))
 				gtmsource_filter |= EXTERNAL_FILTER;
 			else
 				gtmsource_exit(ABNORMAL_SHUTDOWN);

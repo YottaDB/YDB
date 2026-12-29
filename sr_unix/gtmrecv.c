@@ -122,6 +122,7 @@ int gtmrecv(void)
 	int			updresync_instfile_fd;	/* fd of the instance file name specified in -UPDATERESYNC= */
 	boolean_t		cross_endian, dummy_ftok_counter_halted;
 	int			null_fd, rc;
+	char			filter_cmd[MAX_FILTER_CMD_LEN];
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
@@ -580,9 +581,18 @@ int gtmrecv(void)
 #	endif
 	gtmrecv_srv_count++;
 	gtmrecv_filter = NO_FILTER;
-	if ('\0' != gtmrecv_local->filter_cmd[0])
+	/* MUPIP REPLICATE -STOPRECEIVERFILTER can clear the filter command in shared memory at any time. So decide whether
+	 * to start the filter, and start the filter, using a private copy. If the command is cleared after the copy is
+	 * taken, "gtmrecv_poll_actions" stops the filter after the start.
+	 */
+	_Static_assert(SIZEOF(filter_cmd) == SIZEOF(gtmrecv_local->filter_cmd),
+		"the copy of the filter command must be as large as the filter command in shared memory");
+	STRNCPY_STR(filter_cmd, gtmrecv_local->filter_cmd, SIZEOF(filter_cmd) - 1);
+	filter_cmd[SIZEOF(filter_cmd) - 1] = '\0';
+	if ('\0' != filter_cmd[0])
 	{
-		if (SS_NORMAL == repl_filter_init(gtmrecv_local->filter_cmd))
+		WBTEST_WAIT_FOR_STOP_FILTER(gtmrecv_local->filter_cmd);
+		if (SS_NORMAL == repl_filter_init(filter_cmd))
 			gtmrecv_filter |= EXTERNAL_FILTER;
 		else
 			gtmrecv_exit(ABNORMAL_SHUTDOWN);

@@ -325,6 +325,9 @@ typedef enum {
 	WBTEST_POPPED_EVENT_JOBINTERRUPT,	/* 429 : Every other $ZTIMEOUT or TP timeout that "try_event_pop" takes off the
 						 * queue gets a job interrupt, as from a SIGUSR1, in "xfer_set_handlers" before
 						 * "xfer_set_handlers" can make the event pending */
+	WBTEST_FILTER_STOP_AT_START,		/* 430 : A source or receiver server that is about to start an external filter
+						 * waits until MUPIP REPLICATE -STOPSOURCEFILTER or -STOPRECEIVERFILTER
+						 * clears the filter command in shared memory, for up to a minute */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {

@@ -3,7 +3,7 @@
  * Copyright (c) 2001-2020 Fidelity National Information	*
  * Services, Inc. and/or its subsidiaries. All rights reserved.	*
  *								*
- * Copyright (c) 2017-2023 YottaDB LLC and/or its subsidiaries. *
+ * Copyright (c) 2017-2026 YottaDB LLC and/or its subsidiaries. *
  * All rights reserved.						*
  *								*
  *	This source code contains the intellectual property	*
@@ -189,6 +189,22 @@ GBLREF	intlfltr_t repl_filter_cur2old[JNL_VER_THIS - JNL_VER_EARLIEST_REPL + 1];
 #define	V44_NULL_RECLEN		48	/* size of a JRT_NULL record in V22/V23/V24/V44/V45 jnl format */
 
 #define	V44_MUMPS_NODE_OFFSET		48	/* offset of "mumps_node" member in struct_jrec_upd struct in V44/V45 jnl format */
+
+#ifdef DEBUG
+/* Used by a test to have another process clear the filter command in shared memory while a source or receiver server is about
+ * to start the external filter. SHM_FILTER_CMD is the filter command in shared memory.
+ */
+#define WBTEST_WAIT_FOR_STOP_FILTER(SHM_FILTER_CMD)						\
+MBSTART {											\
+	int	wait_cnt;									\
+												\
+	if (WBTEST_ENABLED(WBTEST_FILTER_STOP_AT_START))					\
+		for (wait_cnt = 0; (600 > wait_cnt) && ('\0' != (SHM_FILTER_CMD)[0]); wait_cnt++)	\
+			LONG_SLEEP_MSEC(100);							\
+} MBEND
+#else
+#define WBTEST_WAIT_FOR_STOP_FILTER(SHM_FILTER_CMD)
+#endif
 
 int repl_filter_init(char *filter_cmd);
 int repl_filter(seq_num tr_num, unsigned char **tr, int *tr_len, int *tr_bufsize);
