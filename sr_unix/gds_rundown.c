@@ -89,10 +89,12 @@
 #include "mlk_ops.h"
 #ifdef DEBUG
 #include "mu_upgrade_bmm.h"
+#include "fork_init.h"
 #endif
 
 GBLREF	VSIG_ATOMIC_T		forced_exit;
 GBLREF	boolean_t		mupip_jnl_recover;
+GBLREF	boolean_t		multi_proc_in_use;
 GBLREF	boolean_t		is_src_server, is_updproc;
 GBLREF	gd_region		*ftok_sem_reg, *gv_cur_region;
 GBLREF	sgmnt_addrs		*cs_addrs;
@@ -166,6 +168,7 @@ int4 gds_rundown(boolean_t cleanup_udi)
 	boolean_t		is_statsDB, was_crit;
 	boolean_t		safe_mode; /* Do not flush or take down shared memory. */
 	boolean_t		reset_ipcs;
+	boolean_t		standalone_recover_or_rollback;
 	boolean_t		bypassed_ftok = FALSE, bypassed_access = FALSE, may_bypass_ftok, inst_is_frozen;
 	boolean_t		ftok_counter_halted, access_counter_halted;
 	int			secshrstat;
@@ -176,6 +179,8 @@ int4 gds_rundown(boolean_t cleanup_udi)
 	node_local_ptr_t	baseDBnl;
 	sgm_info		*si;
 	DEBUG_ONLY(boolean_t	orig_we_are_last_writer = FALSE;)
+	DEBUG_ONLY(int		wbox_wait;)
+	DEBUG_ONLY(pid_t		wbox_pid;)
 	DCL_THREADGBL_ACCESS;
 
 	SETUP_THREADGBL_ACCESS;
@@ -492,13 +497,36 @@ int4 gds_rundown(boolean_t cleanup_udi)
 		shm_buf.shm_nattch = 0; /* Needed to address what we believe to be a false uninitialized variable warning in
 					 * valgrind for pro builds on AARCH64.
 					 */
+		/* A RECOVER or a ROLLBACK that is not ONLINE has standalone access, so no other process uses the database, and it
+		 * is the last user even if "shm_nattch" is not 1. A child process of a RECOVER or ROLLBACK that uses the PARALLEL
+		 * qualifier inherits the attach to the shared memory, and "shm_nattch" can still count that child process for a
+		 * short time after "waitpid" returned for the child process, for example if another process reads a file in /proc
+		 * of the child process at that time. "multi_proc_in_use" is TRUE until "waitpid" returned for all child processes.
+		 * If this flag is TRUE here (for example the exit handler runs after three MUPIP STOPs), child processes can still
+		 * use the shared memory, so do not remove the shared memory in that case.
+		 */
+		standalone_recover_or_rollback = have_standalone_access && mupip_jnl_recover && !jgbl.onlnrlbk
+							&& !multi_proc_in_use;
+#		ifdef DEBUG
+		if (WBTEST_ENABLED(WBTEST_RECOVER_SHM_STILL_ATTACHED) && standalone_recover_or_rollback)
+		{	/* The child process inherits the attach to the shared memory, and exits after 3 seconds */
+			FORK(wbox_pid);
+			if (0 == wbox_pid)
+			{
+				for (wbox_wait = 0; 30 > wbox_wait; wbox_wait++)
+					SLEEP_USEC(100 * 1000, FALSE);
+				UNDERSCORE_EXIT(0);
+			}
+		}
+#		endif
 		if (-1 == shmctl(udi->shmid, IPC_STAT, &shm_buf))
 		{
 			save_errno = errno;
 			RTS_ERROR_CSA_ABT(csa, VARLSTCNT(12) ERR_CRITSEMFAIL, 2, DB_LEN_STR(reg), ERR_SYSCALL, 5,
 				      RTS_ERROR_TEXT("gds_rundown shmctl"), CALLFROM, save_errno);
 		} else
-			we_are_last_user =  (1 == shm_buf.shm_nattch) && !vermismatch && !safe_mode;
+			we_are_last_user = ((1 == shm_buf.shm_nattch) || standalone_recover_or_rollback)
+						&& !vermismatch && !safe_mode;
 		/* recover => one user except ONLINE ROLLBACK, or standalone with frozen instance */
 		assert(!have_standalone_access || we_are_last_user || jgbl.onlnrlbk || inst_is_frozen);
 		if (-1 == (semval = semctl(udi->semid, DB_COUNTER_SEM, GETVAL)))

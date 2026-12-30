@@ -63,6 +63,7 @@
 #include "gtm_ipc.h"
 #ifdef DEBUG
 #include "wbox_test_init.h"
+#include "fork_init.h"
 #endif
 #include "interlock.h"
 #include "do_semop.h"
@@ -82,6 +83,7 @@ if (SS_NORMAL != jctl->status)											\
 
 GBLREF	boolean_t		holds_sem[NUM_SEM_SETS][NUM_SRC_SEMS];
 GBLREF	boolean_t		mupip_exit_status_displayed;
+GBLREF	boolean_t		multi_proc_in_use;
 GBLREF	boolean_t		mur_close_files_done;
 GBLREF	char			*jnl_state_lit[];
 GBLREF	char			*repl_state_lit[];
@@ -238,6 +240,7 @@ boolean_t mur_close_files(void)
 	seq_num			max_strm_seqno[MAX_SUPPL_STRMS], this_strm_seqno;
 	boolean_t		incr_jnlpool_rlbk_cycle = TRUE, got_ftok, anticipatory_freeze_available, was_crit;
 	boolean_t		inst_frozen = FALSE, strm_seqno_nonzero, decr_ftok_counter, remove_recvpool_sem;
+	boolean_t		standalone_rollback;
 	gtmsource_local_ptr_t	gtmsourcelocal_ptr;
 	global_latch_t		*latch;
 	seq_num			max_zqgblmod_seqno = 0, last_histinfo_seqno;
@@ -248,7 +251,8 @@ boolean_t mur_close_files(void)
 	jpl_phase2_in_prog_t	*lastJplCmt;
 	int			index2;
 #	ifdef DEBUG
-	int		semval;
+	int		semval, wbox_wait;
+	pid_t		wbox_pid;
 #	endif
 	boolean_t		local_ftok_counter_halted = FALSE;
 	DCL_THREADGBL_ACCESS;
@@ -1001,8 +1005,8 @@ boolean_t mur_close_files(void)
 			repl_instance.crash = inst_hdr->crash = FALSE;
 		else
 		{	/* Online Rollback OR Anticipatory Freeze is in effect. Detach from the journal pool as all the database
-			 * writes are now over. Since the attach count is 1 (we are the only one attached) go ahead and remove the
-			 * journal pool. We've already flushed all the contents to the instance file at the beginning of rollback
+			 * writes are now over. If we are the only one attached, go ahead and remove the journal pool. We've
+			 * already flushed all the contents to the instance file at the beginning of rollback
 			 */
 			assert(anticipatory_freeze_available || jgbl.onlnrlbk);
 			assert(INVALID_SHMID != repl_instance.jnlpool_shmid);
@@ -1013,6 +1017,24 @@ boolean_t mur_close_files(void)
 			assert(INVALID_SHMID == repl_instance.recvpool_shmid || jgbl.onlnrlbk);
 			/* Check frozen state before detaching the journal pool */
 			inst_frozen = IS_REPL_INST_FROZEN(RECOGNIZE_FREEZES);
+			/* A ROLLBACK that is not ONLINE holds the access control semaphores of the Journal Pool, and no other
+			 * process was attached when ROLLBACK got them. So only child processes of ROLLBACK can be attached, and
+			 * "shm_nattch" can still count a child process that exited (see the comment before
+			 * "standalone_recover_or_rollback" in "gds_rundown").
+			 */
+			standalone_rollback = !jgbl.onlnrlbk && !multi_proc_in_use;
+#			ifdef DEBUG
+			if (WBTEST_ENABLED(WBTEST_RECOVER_SHM_STILL_ATTACHED) && standalone_rollback)
+			{	/* The child process inherits the attach to the Journal Pool, and exits after 3 seconds */
+				FORK(wbox_pid);
+				if (0 == wbox_pid)
+				{
+					for (wbox_wait = 0; 30 > wbox_wait; wbox_wait++)
+						SLEEP_USEC(100 * 1000, FALSE);
+					UNDERSCORE_EXIT(0);
+				}
+			}
+#			endif
 			/* Ensure that no new processes have attached to the journal pool */
 			if (-1 == shmctl(repl_instance.jnlpool_shmid, IPC_STAT, &shm_buf))
 			{
@@ -1028,7 +1050,7 @@ boolean_t mur_close_files(void)
 							"shmdt()");
 				assert(FALSE);
 			}
-			if ((1 == shm_buf.shm_nattch) && !inst_frozen)
+			if (((1 == shm_buf.shm_nattch) || standalone_rollback) && !inst_frozen)
 			{	/* We are the only one attached. Go ahead and remove the shared memory ID and invalidate it in the
 				 * instance file header as well.
 				 */

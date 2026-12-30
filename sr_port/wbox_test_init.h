@@ -328,6 +328,10 @@ typedef enum {
 	WBTEST_FILTER_STOP_AT_START,		/* 430 : A source or receiver server that is about to start an external filter
 						 * waits until MUPIP REPLICATE -STOPSOURCEFILTER or -STOPRECEIVERFILTER
 						 * clears the filter command in shared memory, for up to a minute */
+	WBTEST_RECOVER_SHM_STILL_ATTACHED = 432,/* 432 : A RECOVER or ROLLBACK that has standalone access forks a child process
+						 * in "gds_rundown", so that the shared memory of the database is still
+						 * attached by a child process when "gds_rundown" checks for that. A ROLLBACK
+						 * does the same for the Journal Pool in "mur_close_files" */
 } wbtest_code_t;
 
 enum jnl_cleanup_wbox {
